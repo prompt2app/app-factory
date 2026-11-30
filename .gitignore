@@ -4,3 +4,4 @@
 !.env.example
 dist-release/
 node_modules/
+__pycache__/
