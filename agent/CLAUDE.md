@@ -154,9 +154,17 @@ are not installed yet). Keep the template's tooling; if `uniapp/package.json` is
   (flex bars, progress rings via `border`/`conic-gradient` fallbacks) or the uni canvas API
   (`<canvas type="2d">` + `uni.createSelectorQuery`). Do **not** use DOM- or `window`-based chart
   libraries (echarts, chart.js, d3 …).
-- UI: polished and consistent; fits the purpose; usable on a 375 px phone and, for H5, centered with a
-  max width (~480–640 px) on a wide desktop browser; safe-area insets respected; clear empty states,
+- UI: polished and consistent; fits the purpose; safe-area insets respected; clear empty states,
   validation messages and error toasts. UI language = language of the request.
+- **The H5 build is one responsive website for both phone and PC.** It must be fully usable on a 375 px
+  phone *and* look like a real desktop website on a 1280–1920 px browser — not a phone-width column in
+  the middle of the screen. In `#ifdef H5` styles, add media queries (e.g. `@media (min-width: 768px)`
+  and `(min-width: 1024px)`) that switch to a desktop layout: content up to ~1200 px wide, multi-column
+  grids / side-by-side panels where they help, a top navigation bar or sidebar (hide the bottom `tabBar`
+  on wide screens, e.g. `.uni-tabbar-bottom { display: none }`, and offer the same destinations in the
+  top nav), hover states, larger type and spacing. Use `px`/`rem` (not `rpx`) for the desktop sizes so
+  they do not scale with the window. The mini-program keeps the phone layout.
+  uni-app's wide-screen support (`pages.json` `leftWindow` / `topWindow` with `matchMedia`) is fine too.
   Use uni built-in components (`view`, `text`, `scroll-view`, `input`, `picker`, …) and your own CSS
   (`rpx` units, CSS variables on `page`). H5 may also honor `prefers-color-scheme` inside
   `#ifdef H5` styles.

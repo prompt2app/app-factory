@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = Path(os.environ.get("ARTIFACT_DIR", "artifacts"))
 OUT = Path("dist-release")
 RESULT_VARS = {"windows": "WINDOWS_RESULT", "macos": "MACOS_RESULT", "android": "ANDROID_RESULT", "h5": "WEB_RESULT", "weixin": "WEB_RESULT"}
-LABELS = {"windows": "Windows", "macos": "Mac", "android": "安卓", "h5": "网页版（H5）", "weixin": "微信小程序"}
+LABELS = {"windows": "Windows", "macos": "Mac", "android": "安卓", "h5": "网站（PC + 手机）", "weixin": "微信小程序"}
 PLATFORM_ORDER = ("windows", "macos", "android", "h5", "weixin")
 DESKTOP = ("windows", "macos", "android")  # installers: not built by a revise run
 
