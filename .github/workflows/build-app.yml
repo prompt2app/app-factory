@@ -569,7 +569,9 @@ jobs:
           cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
           def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
           beforeSettings { s ->
-            s.pluginManagement.repositories { maven { url mirror } }
+            // Adding any repo here drops Gradle's implicit plugin portal (buildSrc uses
+            // kotlin-dsl from it), so list the portal and Google explicitly after the mirror.
+            s.pluginManagement.repositories { maven { url mirror }; gradlePluginPortal(); google() }
           }
           allprojects {
             buildscript.repositories { maven { url mirror } }
