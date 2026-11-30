@@ -401,7 +401,6 @@ jobs:
           def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
           beforeSettings { s ->
             s.pluginManagement.repositories { maven { url mirror } }
-            s.pluginManagement.repositories.addAll(0, [])
           }
           allprojects {
             buildscript.repositories { maven { url mirror } }
