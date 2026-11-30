@@ -1,0 +1,6 @@
+.env.local
+.dev.vars
+.env*
+!.env.example
+dist-release/
+node_modules/

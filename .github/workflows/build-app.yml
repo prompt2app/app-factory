@@ -1,0 +1,370 @@
+# prompt2app app factory: one sentence -> a real Tauri 2 app -> Windows / macOS / Android installers.
+#
+# Dispatched by the prompt2app.dev Worker (POST /repos/.../actions/workflows/build-app.yml/dispatches).
+#   1. generate  Claude Code writes the project on Linux, then the verification gates run (one repair try).
+#   2. windows / macos   the same source is compiled natively (only the requested platforms run).
+#   3. android   the same source is built into a signed APK.
+#   4. publish   installers + source zip go to a release tagged job-<id>; the Worker is told the result.
+#
+# Every status update goes to the Worker through scripts/callback.sh (HMAC-signed).
+#
+# Secrets:    ANTHROPIC_BASE_URL (gateway URL) + ANTHROPIC_AUTH_TOKEN (bearer token for that gateway),
+#             or ANTHROPIC_API_KEY instead of the token when calling Anthropic directly,
+#             CALLBACK_SECRET (HMAC key shared with the Worker),
+#             ANDROID_KEYSTORE_B64 + ANDROID_KEYSTORE_PASSWORD (optional; without them each build gets a
+#             throwaway key, so later versions of an app cannot upgrade earlier installs)
+# Model:      per job: input `model` (allow-list below). Otherwise repo variable CLAUDE_MODEL,
+#             otherwise claude-sonnet-5-5. Only the two ids in the allow-list are accepted.
+# Variables:  CLAUDE_MODEL (optional default override)
+name: build-app
+run-name: "app ${{ inputs.job_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:      { description: "job id (uuid)", required: true, type: string }
+      request_b64: { description: "user request, base64 of UTF-8 text", required: true, type: string }
+      platforms:   { description: "comma list of: windows,macos,android", required: true, type: string, default: "windows,macos,android" }
+      callback_url: { description: "Worker callback URL for this job", required: true, type: string }
+      model:       { description: "optional: claude-sonnet-5-5 (default) or claude-opus-5-5 (high quality)", required: false, type: string, default: "" }
+
+# Least privilege by default; only the publish job may write to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+# Inputs are passed through env, never interpolated into shell scripts (no injection surface).
+env:
+  JOB_ID: ${{ inputs.job_id }}
+  MODEL_INPUT: ${{ inputs.model }}
+  DEFAULT_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
+  CALLBACK_URL: ${{ inputs.callback_url }}
+  CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+
+jobs:
+  generate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      refused: ${{ steps.refusal.outputs.refused }}
+      slug: ${{ steps.meta.outputs.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker generation started
+        run: scripts/callback.sh '{"status":"generating"}'
+
+      - name: System dependencies (Tauri 2 on Linux)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev python3-pil
+
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+
+      - name: Prepare workspace
+        env:
+          REQUEST_B64: ${{ inputs.request_b64 }}
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          mkdir -p work
+          cp agent/CLAUDE.md work/CLAUDE.md
+          printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
+          printf '\n\nTarget platforms: %s\n' "$PLATFORMS" >> work/REQUEST.md
+
+      - name: Resolve model
+        id: model
+        run: |
+          # Allow-list: anything else is ignored so a bad input cannot pick an arbitrary model.
+          case "$MODEL_INPUT" in
+            claude-sonnet-5-5|claude-opus-5-5) m="$MODEL_INPUT" ;;
+            "") m="$DEFAULT_MODEL" ;;
+            *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
+          esac
+          echo "model=$m" >> "$GITHUB_OUTPUT"
+          echo "Using model: $m"
+
+      - name: Claude Code builds the app
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+        run: |
+          # Empty secrets must be unset, not exported as "": the CLI would use them as-is.
+          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          npm install -g @anthropic-ai/claude-code >/dev/null
+          cd work
+          model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
+          claude -p "Read CLAUDE.md and REQUEST.md, then build the app exactly as CLAUDE.md requires. Keep going until every build and test command passes." \
+            "${model_args[@]}" \
+            --dangerously-skip-permissions --max-turns 300 \
+            --output-format stream-json --verbose > ../agent.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
+          tail -c 2000 ../agent.log || true
+
+      - name: Refusal check
+        id: refusal
+        run: |
+          if [ -f work/REFUSED.md ]; then echo "refused=true" >> "$GITHUB_OUTPUT"; else echo "refused=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Report refusal
+        if: steps.refusal.outputs.refused == 'true'
+        run: |
+          body=$(python3 -c "import json,sys;print(json.dumps({'status':'refused','message':open('work/REFUSED.md',encoding='utf-8').read()[:2000]},ensure_ascii=False))")
+          scripts/callback.sh "$body"
+
+      - name: Verify every gate (first attempt)
+        id: verify1
+        if: steps.refusal.outputs.refused != 'true'
+        continue-on-error: true
+        run: scripts/verify-app.sh work "$RUNNER_TEMP/verify1.log"
+
+      - name: Claude Code repairs the failing gate (one attempt)
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+        run: |
+          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          {
+            echo "The verification gates failed. Fix the project so that every gate in CLAUDE.md passes."
+            echo "Do not change the requirements. Here is the output of the failing gate:"
+            echo
+            cat "$RUNNER_TEMP/verify1.log"
+          } > "$RUNNER_TEMP/repair-prompt.txt"
+          cd work
+          model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
+          claude -p "$(cat "$RUNNER_TEMP/repair-prompt.txt")" --continue \
+            "${model_args[@]}" --dangerously-skip-permissions --max-turns 120 \
+            --output-format stream-json --verbose >> ../agent.log 2>&1 || echo "::warning::repair run exited with an error"
+
+      - name: Verify every gate (after repair)
+        id: verify2
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        run: scripts/verify-app.sh work "$RUNNER_TEMP/verify2.log"
+
+      - name: Show the verification log on failure
+        if: failure() && steps.refusal.outputs.refused != 'true'
+        run: cat "$RUNNER_TEMP/verify2.log" "$RUNNER_TEMP/verify1.log" 2>/dev/null | tail -c 6000 || true
+
+      - name: App metadata
+        id: meta
+        if: steps.refusal.outputs.refused != 'true'
+        working-directory: work
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re
+          a = json.load(open("app.json", encoding="utf-8"))
+          slug = re.sub(r"[^a-z0-9-]", "", str(a.get("slug", "app")).lower())[:60] or "app"
+          print(f"slug={slug}")
+          PY
+
+      - name: Package source
+        if: steps.refusal.outputs.refused != 'true'
+        env:
+          SLUG: ${{ steps.meta.outputs.slug }}
+        run: |
+          rm -rf work/node_modules work/dist work/src-tauri/target work/src-tauri/gen work/CLAUDE.md
+          mv work "$SLUG"
+          zip -qr source.zip "$SLUG" -x '*/node_modules/*' '*/target/*' '*/.DS_Store'
+
+      - uses: actions/upload-artifact@v4
+        if: steps.refusal.outputs.refused != 'true'
+        with:
+          name: source
+          path: source.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agent-log
+          path: agent.log
+          if-no-files-found: ignore
+
+      - name: Report failure
+        if: failure() && steps.refusal.outputs.refused != 'true'
+        run: scripts/callback.sh '{"status":"failed","message":"AI 生成的程序没有通过编译和测试，请换一种说法再试一次。"}'
+
+  windows:
+    needs: generate
+    if: needs.generate.outputs.refused != 'true' && contains(format(',{0},', inputs.platforms), ',windows,')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      SLUG: ${{ needs.generate.outputs.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker Windows build started
+        shell: bash
+        run: scripts/callback.sh '{"status":"building","platform":"windows"}'
+      - uses: actions/download-artifact@v4
+        with: { name: source }
+      - name: Unpack source
+        shell: bash
+        run: unzip -q source.zip && mv "$SLUG" app
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build installers
+        shell: bash
+        working-directory: app
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm tauri build
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir -p out
+          find app/src-tauri/target -path '*/bundle/*' \( -name '*-setup.exe' -o -name '*.msi' \) -exec cp {} out/ \;
+          ls -la out
+      - name: Report failure
+        if: failure()
+        shell: bash
+        run: scripts/callback.sh '{"status":"building","platform":"windows","platform_status":"failed"}'
+      - uses: actions/upload-artifact@v4
+        with: { name: bin-windows, path: out/*, if-no-files-found: error }
+
+  macos:
+    needs: generate
+    if: needs.generate.outputs.refused != 'true' && contains(format(',{0},', inputs.platforms), ',macos,')
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      SLUG: ${{ needs.generate.outputs.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker macOS build started
+        shell: bash
+        run: scripts/callback.sh '{"status":"building","platform":"macos"}'
+      - uses: actions/download-artifact@v4
+        with: { name: source }
+      - name: Unpack source
+        shell: bash
+        run: unzip -q source.zip && mv "$SLUG" app
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - name: Build universal installer
+        shell: bash
+        working-directory: app
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm tauri build --target universal-apple-darwin
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir -p out
+          find app/src-tauri/target -path '*/bundle/dmg/*.dmg' -exec cp {} out/ \;
+          ls -la out
+      - name: Report failure
+        if: failure()
+        shell: bash
+        run: scripts/callback.sh '{"status":"building","platform":"macos","platform_status":"failed"}'
+      - uses: actions/upload-artifact@v4
+        with: { name: bin-macos, path: out/*, if-no-files-found: error }
+
+  android:
+    needs: generate
+    if: needs.generate.outputs.refused != 'true' && contains(format(',{0},', inputs.platforms), ',android,')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      SLUG: ${{ needs.generate.outputs.slug }}
+      NDK_VERSION: "27.2.12479018"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker Android build started
+        run: scripts/callback.sh '{"status":"building","platform":"android"}'
+      - uses: actions/download-artifact@v4
+        with: { name: source }
+      - name: Unpack source
+        run: unzip -q source.zip && mv "$SLUG" app
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK, NDK and build tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android,armv7-linux-androideabi" }
+      - name: Build APK
+        working-directory: app
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm tauri android init --ci
+          pnpm tauri android build --apk --target aarch64 --target armv7
+      - name: Sign APK
+        run: |
+          BT=$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          if [ -n "${KS_B64:-}" ]; then
+            echo "$KS_B64" | base64 -d > ks.jks; PASS="$KS_PASS"
+          else
+            PASS=$(openssl rand -hex 12)
+            keytool -genkeypair -keystore ks.jks -storepass "$PASS" -keypass "$PASS" -alias app \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Prompt2App" >/dev/null
+          fi
+          APK=$(find app/src-tauri/gen/android -name '*release*unsigned*.apk' | head -1)
+          test -n "$APK"
+          mkdir -p out
+          "$BT/zipalign" -f 4 "$APK" aligned.apk
+          "$BT/apksigner" sign --ks ks.jks --ks-pass "pass:$PASS" --ks-key-alias app \
+            --out out/android.apk aligned.apk
+          "$BT/apksigner" verify out/android.apk
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      - name: Report failure
+        if: failure()
+        run: scripts/callback.sh '{"status":"building","platform":"android","platform_status":"failed"}'
+      - uses: actions/upload-artifact@v4
+        with: { name: bin-android, path: out/*, if-no-files-found: error }
+
+  publish:
+    needs: [generate, windows, macos, android]
+    if: always() && needs.generate.result == 'success' && needs.generate.outputs.refused != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLUG: ${{ needs.generate.outputs.slug }}
+      PLATFORMS: ${{ inputs.platforms }}
+      WINDOWS_RESULT: ${{ needs.windows.result }}
+      MACOS_RESULT: ${{ needs.macos.result }}
+      ANDROID_RESULT: ${{ needs.android.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts }
+      - name: Publish release and report to the Worker
+        env:
+          ARTIFACT_DIR: artifacts
+        run: python3 scripts/publish.py
