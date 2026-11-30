@@ -12,6 +12,12 @@
 #   4. web       the uni-app source is rebuilt into <slug>-h5.zip and <slug>-weixin-miniprogram.zip.
 #   5. publish   installers + zips + source zip go to a release tagged job-<id>; the Worker is told the result.
 #
+# Rebuild mode (input mode=rebuild, sent by POST /api/jobs/:id/rebuild on the Worker): no AI generation.
+#   The "prepare" job downloads <slug>-<version>-source.zip from the existing release job-<id> and hands it
+#   to the build jobs as the same "source" artifact, so only the platforms in `platforms` are compiled
+#   with the current workflow code. publish uploads the new files to the same release (--clobber) and the
+#   done callback carries only the rebuilt platforms; the Worker merges them with the earlier result.
+#
 # Every status update goes to the Worker through scripts/callback.sh (HMAC-signed).
 #
 # Secrets:    ANTHROPIC_BASE_URL (gateway URL) + ANTHROPIC_AUTH_TOKEN (bearer token for that gateway),
@@ -23,7 +29,7 @@
 #             otherwise claude-sonnet-5-5. Only the two ids in the allow-list are accepted.
 # Variables:  CLAUDE_MODEL (optional default override)
 name: build-app
-run-name: "app ${{ inputs.job_id }}"
+run-name: "app ${{ inputs.job_id }}${{ inputs.mode == 'rebuild' && ' rebuild' || '' }}"
 
 on:
   workflow_dispatch:
@@ -34,6 +40,7 @@ on:
       image_count: { description: "number of private uploads (reference images + requirement documents) to fetch from the Worker (0-5)", required: false, type: string, default: "0" }
       callback_url: { description: "Worker callback URL for this job", required: true, type: string }
       model:       { description: "optional: claude-sonnet-5-5 (default) or claude-opus-5-5 (high quality)", required: false, type: string, default: "" }
+      mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>", required: false, type: string, default: "" }
 
 # Least privilege by default; only the publish job may write to the repository.
 permissions:
@@ -54,6 +61,7 @@ env:
 
 jobs:
   generate:
+    if: inputs.mode != 'rebuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -295,13 +303,40 @@ jobs:
         if: failure() && steps.refusal.outputs.refused != 'true'
         run: scripts/callback.sh '{"status":"failed","message":"AI 生成的程序没有通过编译和测试，请换一种说法再试一次。"}'
 
+  # Rebuild mode only: the source of an earlier run, taken from its release, becomes the "source" artifact.
+  prepare:
+    if: inputs.mode == 'rebuild'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      slug: ${{ steps.src.outputs.slug }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker the rebuild started
+        run: scripts/callback.sh "{\"status\":\"building\",\"run_id\":\"$GITHUB_RUN_ID\",\"message\":\"正在用已有源码重新编译。\"}"
+      - name: Fetch the source zip from the release
+        id: src
+        run: |
+          gh release download "job-$JOB_ID" --repo "$GITHUB_REPOSITORY" --pattern '*-source.zip' --output source.zip
+          slug=$(unzip -Z1 source.zip | awk -F/ 'NR==1{print $1}')
+          if ! printf '%s' "$slug" | grep -Eq '^[a-z0-9-]{1,60}$'; then echo "::error::unexpected top folder in source.zip"; exit 1; fi
+          unzip -l source.zip "$slug/app.json" >/dev/null || { echo "::error::app.json missing from source.zip"; exit 1; }
+          echo "slug=$slug" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: source, path: source.zip, if-no-files-found: error }
+      - name: Report failure
+        if: failure()
+        run: scripts/callback.sh '{"status":"failed","message":"没有找到这个应用的源码，无法重新编译。"}'
+
   windows:
-    needs: generate
-    if: needs.generate.outputs.refused != 'true' && contains(format(',{0},', inputs.platforms), ',windows,')
+    needs: [generate, prepare]
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && contains(format(',{0},', inputs.platforms), ',windows,') }}
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      SLUG: ${{ needs.generate.outputs.slug }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
     steps:
       - uses: actions/checkout@v4
       - name: Tell the Worker Windows build started
@@ -339,12 +374,12 @@ jobs:
         with: { name: bin-windows, path: out/*, if-no-files-found: error }
 
   macos:
-    needs: generate
-    if: needs.generate.outputs.refused != 'true' && contains(format(',{0},', inputs.platforms), ',macos,')
+    needs: [generate, prepare]
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && contains(format(',{0},', inputs.platforms), ',macos,') }}
     runs-on: macos-latest
     timeout-minutes: 60
     env:
-      SLUG: ${{ needs.generate.outputs.slug }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
     steps:
       - uses: actions/checkout@v4
       - name: Tell the Worker macOS build started
@@ -381,12 +416,12 @@ jobs:
         with: { name: bin-macos, path: out/*, if-no-files-found: error }
 
   android:
-    needs: generate
-    if: needs.generate.outputs.refused != 'true' && contains(format(',{0},', inputs.platforms), ',android,')
+    needs: [generate, prepare]
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && contains(format(',{0},', inputs.platforms), ',android,') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
-      SLUG: ${{ needs.generate.outputs.slug }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
       NDK_VERSION: "27.2.12479018"
     steps:
       - uses: actions/checkout@v4
@@ -482,12 +517,12 @@ jobs:
         with: { name: bin-android, path: out/*, if-no-files-found: error }
 
   web:
-    needs: generate
-    if: needs.generate.outputs.refused != 'true' && (contains(format(',{0},', inputs.platforms), ',h5,') || contains(format(',{0},', inputs.platforms), ',weixin,'))
+    needs: [generate, prepare]
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && (contains(format(',{0},', inputs.platforms), ',h5,') || contains(format(',{0},', inputs.platforms), ',weixin,')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      SLUG: ${{ needs.generate.outputs.slug }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
       PLATFORMS: ${{ inputs.platforms }}
     steps:
       - uses: actions/checkout@v4
@@ -558,17 +593,18 @@ jobs:
         with: { name: bin-weixin, path: out-weixin/*, if-no-files-found: ignore }
 
   publish:
-    needs: [generate, windows, macos, android, web]
+    needs: [generate, prepare, windows, macos, android, web]
     # !cancelled(): a run the user cancelled must not publish or send a misleading done callback.
-    if: ${{ !cancelled() && needs.generate.result == 'success' && needs.generate.outputs.refused != 'true' }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      SLUG: ${{ needs.generate.outputs.slug }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
       PLATFORMS: ${{ inputs.platforms }}
+      MODE: ${{ inputs.mode }}
       WINDOWS_RESULT: ${{ needs.windows.result }}
       MACOS_RESULT: ${{ needs.macos.result }}
       ANDROID_RESULT: ${{ needs.android.result }}

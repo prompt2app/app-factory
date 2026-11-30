@@ -11,6 +11,8 @@ Environment:
   The web job builds both uni-app targets; a target counts as ok only if its zip artifact exists.
   GITHUB_REPOSITORY, GH_TOKEN (used by the gh CLI)
   ARTIFACT_DIR (default: artifacts, filled by actions/download-artifact)
+  MODE ("rebuild": PLATFORMS lists only the recompiled platforms; the source zip already is in the
+       release and is not uploaded again; the done callback says rebuild=true so the Worker merges)
 """
 import json
 import os
@@ -148,8 +150,10 @@ def main():
         platform_status[platform] = outcome
         files.extend(found)
 
+    rebuild = os.environ.get("MODE") == "rebuild"
+    upload = [f["name"] for f in files if not (rebuild and f["kind"] == "source-zip")]
     try:
-        publish_release(job_id, slug, version, [f["name"] for f in files])
+        publish_release(job_id, slug, version, upload)
     except (subprocess.CalledProcessError, OSError) as err:
         report({"status": "failed", "message": f"发布到 GitHub Release 失败：{err}"})
         return 1
@@ -166,6 +170,7 @@ def main():
         "app": app,
         "files": files,
         "version": version,
+        "rebuild": rebuild,
     })
     print(json.dumps({"release": f"job-{job_id}", "files": [f["name"] for f in files], "platforms": platform_status}, ensure_ascii=False))
     return 0
