@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Downloads the user's private reference images from the prompt2app Worker into a directory
-# as ref-1.<ext>, ref-2.<ext> ... and then tells the Worker it has them (which closes the endpoint).
+# Downloads the user's private uploads from the prompt2app Worker into a directory:
+# reference images as ref-<n>.<ext>, requirement documents as requirements/doc-<n>.<ext>, and then tells the Worker it has them (which closes the endpoint).
 #
 # Usage:  scripts/fetch-images.sh <dest-dir>
 # Env:    CALLBACK_URL     the job's callback URL; the Worker origin is taken from it
@@ -37,11 +37,15 @@ for n in $(seq 1 "$count"); do
     if ctype=$(curl -sS --fail --max-time 60 -o "$tmp" -w '%{content_type}' "${origin}${path}" \
         -H "X-P2A-Timestamp: $ts" -H "X-P2A-Nonce: $nonce" -H "X-P2A-Signature: sha256=$sig" 2>/dev/null); then
       case "$ctype" in
-        image/png) ext=png ;; image/jpeg) ext=jpg ;; image/webp) ext=webp ;; image/gif) ext=gif ;;
-        *) ext="" ;;
+        image/png) ext=png; pre=ref ;; image/jpeg) ext=jpg; pre=ref ;; image/webp) ext=webp; pre=ref ;; image/gif) ext=gif; pre=ref ;;
+        text/plain*) ext=txt; pre=doc ;; text/markdown*) ext=md; pre=doc ;; text/csv*) ext=csv; pre=doc ;;
+        application/pdf) ext=pdf; pre=doc ;;
+        application/vnd.openxmlformats-officedocument.wordprocessingml.document) ext=docx; pre=doc ;;
+        application/vnd.openxmlformats-officedocument.spreadsheetml.sheet) ext=xlsx; pre=doc ;;
+        *) ext=""; pre="" ;;
       esac
       if [ -n "$ext" ] && [ -s "$tmp" ]; then
-        mv "$tmp" "$dest/ref-$n.$ext"
+        if [ "$pre" = doc ]; then mkdir -p "$dest/requirements"; mv "$tmp" "$dest/requirements/doc-$n.$ext"; else mv "$tmp" "$dest/ref-$n.$ext"; fi
         ok=true
         break
       fi
@@ -49,9 +53,9 @@ for n in $(seq 1 "$count"); do
     rm -f "$tmp"
     sleep 3
   done
-  if $ok; then got=$((got + 1)); else echo "::warning::reference image $n could not be downloaded, continuing without it"; fi
+  if $ok; then got=$((got + 1)); else echo "::warning::upload $n could not be downloaded, continuing without it"; fi
 done
-echo "Downloaded $got of $count reference images"
+echo "Downloaded $got of $count uploads"
 
 # Close the endpoint: the Worker refuses further downloads for this job.
 "$(dirname "$0")/callback.sh" '{"images_fetched":true}'
