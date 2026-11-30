@@ -147,7 +147,7 @@ def main():
     for platform in PLATFORM_ORDER:
         if platform not in requested:
             continue
-        if mode == "revise" and platform in DESKTOP:
+        if mode == "revise":  # 修改 only changes code; every platform is packaged later (打包)
             platform_status[platform] = "unbuilt"
             continue
         outcome = platform_outcome(platform, os.environ.get(RESULT_VARS[platform], "failure"))

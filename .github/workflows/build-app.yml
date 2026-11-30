@@ -21,10 +21,9 @@
 # Revise mode (input mode=revise + parent_id + version, sent by POST /api/jobs/:id/revise): a NEW job that changes
 #   an existing app. generate unpacks the parent's source zip (release job-<parent_id>) as the working project and
 #   Claude Code applies the change request (agent/CLAUDE.md "Revising an existing app"); the version is pinned to
-#   `version`. Revise only changes the CODE: the verification gates (scripts/verify-app.sh, the stack's own compile /
-#   type check / tests) run on Linux with the usual repair try, then the source zip is published to release
-#   job-<job_id>. The windows / macos / android jobs do NOT run (publish reports them "unbuilt"; the user packages
-#   them later with 打包 = rebuild mode). The cheap Linux web job still builds H5 / mini-program zips when requested.
+#   `version`. Revise only changes the CODE: nothing is compiled (no verification gates, no repair try, no installer
+#   or H5 / mini-program build); the source zip is published to release job-<job_id> and every platform is reported
+#   "unbuilt". The user packages them later with 打包 (rebuild mode), which compiles and reports build errors.
 #
 # Every status update goes to the Worker through scripts/callback.sh (HMAC-signed).
 #
@@ -257,14 +256,15 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: |
           if [ "$MODE" = "revise" ]; then
-            scripts/callback.sh '{"status":"generating","message":"代码改好了，正在编译检查并跑测试（只检查代码，不打安装包）。"}'
+            scripts/callback.sh '{"status":"generating","message":"代码改好了，正在保存源码（这次不编译，需要安装包时点「打包」）。"}'
           else
             scripts/callback.sh '{"status":"generating","message":"代码写好了，正在编译并跑测试，确认真的能用。"}'
           fi
 
+      # Revise mode skips the gates (and so the repair try): it only changes code; 打包 compiles later.
       - name: Verify every gate (first attempt)
         id: verify1
-        if: steps.refusal.outputs.refused != 'true'
+        if: steps.refusal.outputs.refused != 'true' && inputs.mode != 'revise'
         continue-on-error: true
         env:
           PLATFORMS: ${{ inputs.platforms }}
@@ -621,7 +621,7 @@ jobs:
 
   web:
     needs: [generate, prepare]
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && (contains(format(',{0},', inputs.platforms), ',h5,') || contains(format(',{0},', inputs.platforms), ',weixin,')) }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && inputs.mode != 'revise' && (contains(format(',{0},', inputs.platforms), ',h5,') || contains(format(',{0},', inputs.platforms), ',weixin,')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
