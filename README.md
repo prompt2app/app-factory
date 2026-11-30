@@ -80,3 +80,11 @@ Gateway credentials for local experiments go in `.env.local` (gitignored, never 
 - `scripts/verify-app.sh`: verification gates, writes the failing output for the repair step.
 - `scripts/publish.py`: artifacts → release → final callback.
 - `.github/workflows/build-app.yml`: the pipeline.
+
+## Build capacity decision (2026-11-30)
+
+Internal beta uses **GitHub-hosted runners** on this public repository (free, unlimited minutes for public repos).
+Known limits to revisit before opening to the public:
+- Concurrency on the free plan (~20 jobs, ~5 macOS) → roughly 5 simultaneous app generations.
+- GitHub's Actions terms disallow using Actions as a general-purpose service for third parties at scale; heavy public use risks throttling or suspension of the org.
+- Plan when usage grows: self-hosted runners (Mac mini for macOS/iOS/Android, a Windows box or cloud VM for Windows, any Linux VM for the Claude step) — the workflow only needs `runs-on` changes.
