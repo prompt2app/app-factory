@@ -77,8 +77,10 @@ ALIVE_EVERY = 5
 
 TASK = ("Read CLAUDE.md (especially the section 'Revising an existing app') and REQUEST.md. The current directory is "
         "an existing, working app: apply the change request with minimal, focused edits, keep every existing feature "
-        "working, set the new version, and update CHANGELOG.md and README.md. Keep going until every build and test "
-        "command passes.")
+        "working, set the new version, and update CHANGELOG.md and README.md. This runs in a live dev environment: "
+        "right after you finish, the environment builds the website (and the desktop front end) itself and asks you to "
+        "fix it if the build fails, so do not build or test yourself. In your closing summary describe only what you "
+        "changed; do not say that nothing was compiled or tested.")
 
 
 def log(msg):
