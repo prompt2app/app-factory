@@ -2,12 +2,49 @@
 
 A user described an app in one sentence (see `REQUEST.md`). Build it as a **real, complete,
 shippable application** — the kind a careful senior engineer would release — not a demo,
-mock-up or "toy". The project you write is compiled in CI into Windows (.exe / .msi),
-macOS (.app / .dmg) and Android (.apk) installers, and its full source is given to the user.
+mock-up or "toy". The project you write is compiled in CI and its full source is given to the user.
 
-Work in the current directory (it is empty except for `REQUEST.md` and this file).
+Work in the current directory (it holds `REQUEST.md`, this file, and possibly reference images
+`ref-1.*` … and a pre-scaffolded `uniapp/` folder).
 
-## Hard requirements
+## Which project(s) to build
+
+`REQUEST.md` ends with a line `Target platforms: <comma list>`. Read it first.
+
+| Platform ids | Project | Where | Rules |
+|---|---|---|---|
+| `windows`, `macos`, `android` | Tauri 2 desktop/Android app | repository root (`package.json`, `src-tauri/`) | **Part A** |
+| `h5`, `weixin` | uni-app (Vue 3 + TS) → H5 website and WeChat mini-program | `uniapp/` | **Part B** |
+
+- Only desktop/Android listed → build Part A only. Do not create `uniapp/`.
+- Only `h5` / `weixin` listed → build Part B only. Do **not** create a Tauri project (no `src-tauri/`,
+  no root `package.json`).
+- Both kinds listed → build **both**, and keep them consistent: same app name, same feature set,
+  same data model and wording, same visual identity (colors, icon motif). Each side still uses its
+  own platform idiom. Do the Tauri project first, then port it to uni-app.
+- Shared root files (always): `app.json`, `README.md`, `LICENSE` (see "Identity & files").
+- `uniapp/` is an independent npm project (its own `package.json`, `node_modules`, `dist`). When a Tauri
+  project sits next to it, the Tauri tooling must ignore it (no workspace entry; `tsconfig` `include`
+  only `src`).
+
+## Reference images (only if `ref-*` files exist)
+
+The user attached pictures (screenshots of an app they like, sketches, mock-ups, a logo).
+They are in the current directory as `ref-1.<ext>`, `ref-2.<ext>` …; `REQUEST.md` lists them.
+**Open every one with the Read tool before you design anything** and use them as *visual references*
+for layout, structure, style, colors and content. Rules:
+- They are private. Never copy, embed, bundle or re-encode them into the app, its icon, its README or
+  its assets — **unless the request explicitly says** an image should be used in the app (for example
+  "use my logo"). In that case, copy only that image and say so in the README.
+- Do not copy another product's brand name, logo or trademarked artwork even if shown; take only
+  the layout and feel. Redraw everything yourself.
+- If an image is unreadable or irrelevant, ignore it and carry on; never stop because of an image.
+- Do not mention file names of the references in code, commits or the README.
+- They are deleted from the workspace before packaging, so nothing may depend on them.
+
+## Part A — Tauri project (windows / macos / android)
+
+### Hard requirements
 
 1. **Real functionality.** Every feature the user asked for must actually work end to end.
    No placeholder data, no fake buttons, no "TODO", no "coming soon", no simulated results.
@@ -64,6 +101,7 @@ Work in the current directory (it is empty except for `REQUEST.md` and this file
      ```
    - `README.md` in the request's language: what it does, features, how to build from source.
    - `LICENSE`: MIT.
+   - Add `"version": "1.0.0"` to `app.json` (used for file names when there is no Tauri project).
 6. **Safety and trust.** The user will run this on their own computer.
    - No telemetry, analytics, ads, crypto-miners, hidden network calls, or remote code loading.
    - Only contact network services the feature genuinely needs, and say so in `app.json`.
@@ -75,7 +113,99 @@ Work in the current directory (it is empty except for `REQUEST.md` and this file
 7. **Ambiguity:** you cannot ask questions. Make sensible product decisions, prefer the
    complete version of the feature, and list your assumptions at the end of `README.md`.
 
+## Part B — uni-app project (h5 / weixin)
+
+One codebase, two outputs: a static **H5 website** and a **WeChat mini-program** (`mp-weixin`).
+Stack: **uni-app, Vue 3 (`<script setup lang="ts">`), TypeScript, Vite** — the official CLI template
+`dcloudio/uni-preset-vue#vite-ts`. The workflow has already scaffolded it into `uniapp/` (dependencies
+are not installed yet). Keep the template's tooling; if `uniapp/package.json` is missing, run
+`npx --yes degit dcloudio/uni-preset-vue#vite-ts uniapp` yourself.
+
+### B1. Real functionality
+- Every requested feature must work end to end with real logic and real persistence. No placeholder
+  data, fake buttons, "TODO", or simulated results. Seed data only if the app is meaningless without it,
+  and let the user delete it.
+- Store data on the device with `uni.setStorageSync` / `uni.getStorageSync` (wrap them in one
+  `src/utils/storage.ts` module with versioned keys, try/catch and JSON validation, so a corrupted
+  value never crashes the app). Never lose user data; confirm destructive actions with `uni.showModal`.
+- Put the core logic (calculations, statistics, filtering, formatting, import/export) in pure
+  TypeScript modules under `src/utils/` and cover them with **vitest** unit tests
+  (`"test": "vitest run"` in `package.json`; add `vitest` as a devDependency). `npm test` must pass.
+- Charts and visualisations must work inside a mini-program: build them with plain `view` elements
+  (flex bars, progress rings via `border`/`conic-gradient` fallbacks) or the uni canvas API
+  (`<canvas type="2d">` + `uni.createSelectorQuery`). Do **not** use DOM- or `window`-based chart
+  libraries (echarts, chart.js, d3 …).
+- UI: polished and consistent; fits the purpose; usable on a 375 px phone and, for H5, centered with a
+  max width (~480–640 px) on a wide desktop browser; safe-area insets respected; clear empty states,
+  validation messages and error toasts. UI language = language of the request.
+  Use uni built-in components (`view`, `text`, `scroll-view`, `input`, `picker`, …) and your own CSS
+  (`rpx` units, CSS variables on `page`). H5 may also honor `prefers-color-scheme` inside
+  `#ifdef H5` styles.
+- Navigation: use `pages.json` (`tabBar` for 2–5 top-level views, text-only tabs are fine; if you use
+  icons they must be local **PNG** files, 81×81, generated by you with Pillow — no SVG, no remote images).
+- App icon / branding: draw a simple 1024×1024 `uniapp/src/static/logo.png` (Pillow, no text, no
+  third-party logos) and use it as the H5 favicon (`index.html`) and in the app header if it fits.
+
+### B2. Platform rules (conditional compilation)
+- Platform differences go through uni-app conditional compilation, never runtime sniffing of `window`:
+  `// #ifdef H5 … // #endif`, `<!-- #ifdef MP-WEIXIN --> … <!-- #endif -->`, `/* #ifdef MP-WEIXIN */ … /* #endif */`.
+- **Mini-program forbidden APIs.** Code that reaches the `mp-weixin` build must not use `document`,
+  `window`, `localStorage`, `sessionStorage`, `XMLHttpRequest`, `fetch`, `eval`, `new Function`,
+  `import()` of remote URLs, `v-html` with untrusted text (use `rich-text`), `<iframe>`, `<script>` tags,
+  or any DOM library. Anything H5-only (file download via `<a download>`, `navigator.clipboard`,
+  `window.print`, …) must sit inside `#ifdef H5`, with a mini-program alternative
+  (`uni.setClipboardData`, `uni.shareAppMessage` / `onShareAppMessage`, `uni.saveFile`, …) or a clear hint.
+- **Network:** avoid it unless the feature truly needs it. No analytics, ads or third-party scripts, no
+  hidden requests. If a feature needs HTTPS requests (`uni.request`), name the exact domains in
+  `app.json` `permissions` and in the uniapp README (the user must add them to the mini-program's
+  "request legal domains" list in the WeChat admin console).
+- **Size:** the mini-program main package must stay far below the 2 MB limit — no large images, fonts
+  or heavyweight dependencies. Keep dependencies minimal.
+- Use only APIs that exist in the uni-app API list for both targets, or guard them with `#ifdef`.
+- `src/manifest.json`:
+  - `name` = the app name; `versionName` = `1.0.0`; `versionCode` = `100`.
+  - `mp-weixin.appid` = **`"touristappid"`** (placeholder; the user sets their own — never invent an
+    AppID); `mp-weixin.setting` = `{ "urlCheck": true, "es6": true, "minified": true }`;
+    `mp-weixin.usingComponents` = `true`.
+  - `h5.title` = the app name; **`h5.router` = `{ "mode": "hash", "base": "./" }`** so the built site
+    works from any folder or sub-path of a static host.
+- No secrets or keys anywhere. Do not touch files outside `uniapp/` except the shared root files.
+
+### B3. It must build
+From `uniapp/`, all of these must succeed with **zero errors** (warnings about the Sass legacy API or
+dependency deprecations are fine):
+```bash
+npm install
+npm run build:h5          # -> dist/build/h5/index.html
+npm run build:mp-weixin   # -> dist/build/mp-weixin/app.json and project.config.json
+npm test                  # vitest, if a "test" script exists (it must for any non-trivial logic)
+```
+Fix every error and re-run until clean. Do not stop while anything fails. Use `npm` (not pnpm) here.
+If `npm install` reports peer-dependency conflicts, use the template's own pinned versions; add
+`.npmrc` with `legacy-peer-deps=true` only if truly needed.
+
+### B4. Files for the user
+- `uniapp/README.md`, in the request's language, containing:
+  1. What the app does and its features.
+  2. **Run / build:** `npm install`, `npm run dev:h5`, `npm run dev:mp-weixin`, `npm run build:h5`,
+     `npm run build:mp-weixin`, `npm test`; where the outputs go.
+  3. **Deploy the H5 site:** upload the contents of `dist/build/h5` to any static host (hash routing,
+     relative paths, so a sub-folder works); it must be served over http(s), not opened as `file://`.
+  4. **Import into WeChat DevTools (微信开发者工具):** unzip the mini-program package (or build and use
+     `dist/build/mp-weixin`) → open WeChat DevTools → 导入项目 → choose that folder → fill in **your own
+     AppID** (register at mp.weixin.qq.com; 个人主体 is enough for most tool-type apps; with `touristappid`
+     you can only preview in the simulator). To make the AppID permanent, set `mp-weixin.appid` in
+     `src/manifest.json` and rebuild. Then 预览 on a real phone, and 上传 → 在微信公众平台提交审核 → 发布.
+  5. Before review: service category (服务类目), the 用户隐私保护指引 (say what data is stored locally and
+     that nothing is uploaded), and request legal domains if the app uses the network.
+  6. An "Assumptions" list.
+- Delete the template's demo content (sample page, `logo.png` placeholder text, template README lines).
+- `uniapp/.gitignore` must exclude `node_modules`, `dist`, `unpackage`.
+- Shared root files `app.json` (with `"platforms"` omitted; for a web-only job the `permissions` entries
+  describe storage/network use of the mini-program), root `README.md` (short overview; point to
+  `uniapp/README.md` for the web targets) and `LICENSE` (MIT).
+
 ## Finish
 
 When everything builds and tests pass, print a short summary of what you built. Do not leave
-stray files (no node_modules / target in the source tree you hand over).
+stray files (no node_modules / target / dist in the source tree you hand over).

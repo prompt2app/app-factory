@@ -7,7 +7,8 @@ failed, the other installers and the source are still published and reported.
 
 Environment:
   JOB_ID, SLUG, PLATFORMS (csv of requested platforms)
-  WINDOWS_RESULT / MACOS_RESULT / ANDROID_RESULT (needs.<job>.result: success|failure|cancelled|skipped)
+  WINDOWS_RESULT / MACOS_RESULT / ANDROID_RESULT / WEB_RESULT (needs.<job>.result: success|failure|cancelled|skipped).
+  The web job builds both uni-app targets; a target counts as ok only if its zip artifact exists.
   GITHUB_REPOSITORY, GH_TOKEN (used by the gh CLI)
   ARTIFACT_DIR (default: artifacts, filled by actions/download-artifact)
 """
@@ -22,7 +23,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = Path(os.environ.get("ARTIFACT_DIR", "artifacts"))
 OUT = Path("dist-release")
-RESULT_VARS = {"windows": "WINDOWS_RESULT", "macos": "MACOS_RESULT", "android": "ANDROID_RESULT"}
+RESULT_VARS = {"windows": "WINDOWS_RESULT", "macos": "MACOS_RESULT", "android": "ANDROID_RESULT", "h5": "WEB_RESULT", "weixin": "WEB_RESULT"}
+LABELS = {"windows": "Windows", "macos": "Mac", "android": "安卓", "h5": "网页版（H5）", "weixin": "微信小程序"}
+PLATFORM_ORDER = ("windows", "macos", "android", "h5", "weixin")
 
 # (artifact folder, file glob, friendly suffix, file kind for the Worker)
 RULES = {
@@ -32,6 +35,8 @@ RULES = {
     ],
     "macos": [("bin-macos", "*.dmg", "macos-universal.dmg", "macos-dmg")],
     "android": [("bin-android", "*.apk", "android.apk", "android-apk")],
+    "h5": [("bin-h5", "*-h5.zip", "h5.zip", "h5-zip")],
+    "weixin": [("bin-weixin", "*-weixin-miniprogram.zip", "weixin-miniprogram.zip", "weixin-zip")],
 }
 
 
@@ -40,7 +45,10 @@ def run(cmd, **kw):
 
 
 def read_meta(source_zip, slug):
-    """Returns (app.json dict, version) from the source zip without extracting it."""
+    """Returns (app.json dict, version) from the source zip without extracting it.
+
+    The version comes from the Tauri config when there is one, else from app.json ("version"), else 1.0.0.
+    """
     with zipfile.ZipFile(source_zip) as z:
         names = z.namelist()
         app_name = next((n for n in names if n.count("/") == 1 and n.endswith("/app.json")), None)
@@ -48,10 +56,28 @@ def read_meta(source_zip, slug):
         if not app_name:
             raise RuntimeError("app.json missing from source.zip")
         app = json.loads(z.read(app_name).decode("utf-8"))
-        version = "1.0.0"
+        version = str(app.get("version") or "1.0.0")
         if conf_name:
             version = json.loads(z.read(conf_name).decode("utf-8")).get("version") or version
     return app, version
+
+
+def extract_icon(source_zip, slug, version):
+    """Copies the app's icon out of the source zip as <slug>-<version>-icon.png (shown on the result page).
+
+    Looks at the Tauri icon source first, then the uni-app logo. Returns the file entry or None.
+    """
+    candidates = [f"{slug}/app-icon.png", f"{slug}/uniapp/src/static/logo.png"]
+    with zipfile.ZipFile(source_zip) as z:
+        names = {n.split("/", 1)[1] if "/" in n else n: n for n in z.namelist()}
+        for rel in ("app-icon.png", "uniapp/src/static/logo.png"):
+            if rel in names:
+                data = z.read(names[rel])
+                if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) <= 1_500_000:
+                    name = f"{slug}-{version}-icon.png"
+                    (OUT / name).write_bytes(data)
+                    return {"name": name, "kind": "icon", "platform": "", "size": len(data)}
+    return None
 
 
 def platform_outcome(platform, result):
@@ -107,8 +133,12 @@ def main():
     shutil.copy2(source, OUT / f"{slug}-{version}-source.zip")
     files = [{"name": f"{slug}-{version}-source.zip", "kind": "source-zip", "platform": "", "size": source.stat().st_size}]
 
+    icon = extract_icon(source, slug, version)
+    if icon:
+        files.append(icon)
+
     platform_status = {}
-    for platform in ("windows", "macos", "android"):
+    for platform in PLATFORM_ORDER:
         if platform not in requested:
             continue
         outcome = platform_outcome(platform, os.environ.get(RESULT_VARS[platform], "failure"))
@@ -127,7 +157,7 @@ def main():
     failed = [p for p, s in platform_status.items() if s == "failed"]
     message = ""
     if failed:
-        message = "以下平台的安装包没有编译成功：" + "、".join(failed) + "。其余安装包和源码可以正常下载。"
+        message = "以下版本没有编译成功：" + "、".join(LABELS.get(p, p) for p in failed) + "。其余文件和源码可以正常下载。"
     # Per-platform states travel inside the done callback: the Worker ignores updates after done.
     report({
         "status": "done",

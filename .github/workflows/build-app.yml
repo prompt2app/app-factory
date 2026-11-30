@@ -1,10 +1,16 @@
-# prompt2app app factory: one sentence -> a real Tauri 2 app -> Windows / macOS / Android installers.
+# prompt2app app factory: one sentence -> a real app -> installers / H5 website / WeChat mini-program.
 #
 # Dispatched by the prompt2app.dev Worker (POST /repos/.../actions/workflows/build-app.yml/dispatches).
-#   1. generate  Claude Code writes the project on Linux, then the verification gates run (one repair try).
+#   1. generate  Claude Code writes the project(s) on Linux, then the verification gates run (one repair try).
+#                windows / macos / android -> a Tauri 2 project at the repository root.
+#                h5 / weixin               -> a uni-app (Vue 3 + TS) project in uniapp/.
+#                Both kinds requested      -> both projects, kept consistent.
+#                Optional private reference images are downloaded with a per-request HMAC signature
+#                (scripts/fetch-images.sh); they never become inputs, artifacts or release assets.
 #   2. windows / macos   the same source is compiled natively (only the requested platforms run).
 #   3. android   the same source is built into a signed APK.
-#   4. publish   installers + source zip go to a release tagged job-<id>; the Worker is told the result.
+#   4. web       the uni-app source is rebuilt into <slug>-h5.zip and <slug>-weixin-miniprogram.zip.
+#   5. publish   installers + zips + source zip go to a release tagged job-<id>; the Worker is told the result.
 #
 # Every status update goes to the Worker through scripts/callback.sh (HMAC-signed).
 #
@@ -24,7 +30,8 @@ on:
     inputs:
       job_id:      { description: "job id (uuid)", required: true, type: string }
       request_b64: { description: "user request, base64 of UTF-8 text", required: true, type: string }
-      platforms:   { description: "comma list of: windows,macos,android", required: true, type: string, default: "windows,macos,android" }
+      platforms:   { description: "comma list of: windows,macos,android,h5,weixin", required: true, type: string, default: "windows,macos,android" }
+      image_count: { description: "number of private reference images to fetch from the Worker (0-5)", required: false, type: string, default: "0" }
       callback_url: { description: "Worker callback URL for this job", required: true, type: string }
       model:       { description: "optional: claude-sonnet-5-5 (default) or claude-opus-5-5 (high quality)", required: false, type: string, default: "" }
 
@@ -39,6 +46,7 @@ concurrency:
 # Inputs are passed through env, never interpolated into shell scripts (no injection surface).
 env:
   JOB_ID: ${{ inputs.job_id }}
+  IMAGE_COUNT: ${{ inputs.image_count }}
   MODEL_INPUT: ${{ inputs.model }}
   DEFAULT_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
   CALLBACK_URL: ${{ inputs.callback_url }}
@@ -54,9 +62,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Tell the Worker generation started
-        run: scripts/callback.sh '{"status":"generating"}'
+        # The run id lets the Worker cancel this run when the user presses "cancel".
+        run: scripts/callback.sh "{\"status\":\"generating\",\"run_id\":\"$GITHUB_RUN_ID\"}"
+
+      - name: Plan which projects to build
+        id: plan
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          p=",$PLATFORMS,"
+          desktop=false; web=false
+          case "$p" in *,windows,*|*,macos,*|*,android,*) desktop=true ;; esac
+          case "$p" in *,h5,*|*,weixin,*) web=true ;; esac
+          if [ "$desktop" = false ] && [ "$web" = false ]; then echo "::error::no supported platform requested"; exit 1; fi
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+          echo "web=$web" >> "$GITHUB_OUTPUT"
 
       - name: System dependencies (Tauri 2 on Linux)
+        if: steps.plan.outputs.desktop == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
@@ -67,17 +90,36 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.plan.outputs.desktop == 'true'
         with: { components: clippy }
 
       - name: Prepare workspace
         env:
           REQUEST_B64: ${{ inputs.request_b64 }}
           PLATFORMS: ${{ inputs.platforms }}
+          WEB: ${{ steps.plan.outputs.web }}
         run: |
           mkdir -p work
           cp agent/CLAUDE.md work/CLAUDE.md
           printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
+          # Private reference images (no-op without any). Downloaded with per-request signatures.
+          scripts/fetch-images.sh work
+          if ls work/ref-* >/dev/null 2>&1; then
+            {
+              printf '\n\nReference images (private visual references, open each with the Read tool; see CLAUDE.md):\n'
+              for f in work/ref-*; do printf -- '- %s\n' "$(basename "$f")"; done
+            } >> work/REQUEST.md
+          fi
           printf '\n\nTarget platforms: %s\n' "$PLATFORMS" >> work/REQUEST.md
+          # The uni-app project starts from the official CLI template (retry: GitHub tarball download).
+          if [ "$WEB" = "true" ]; then
+            for i in 1 2 3; do
+              rm -rf work/uniapp
+              if npx --yes degit dcloudio/uni-preset-vue#vite-ts work/uniapp; then break; fi
+              if [ "$i" = 3 ]; then echo "::error::could not fetch the uni-app template"; exit 1; fi
+              sleep 5
+            done
+          fi
 
       - name: Resolve model
         id: model
@@ -109,8 +151,9 @@ jobs:
           claude -p "Read CLAUDE.md and REQUEST.md, then build the app exactly as CLAUDE.md requires. Keep going until every build and test command passes." \
             "${model_args[@]}" \
             --dangerously-skip-permissions --max-turns 300 \
-            --output-format stream-json --verbose > ../agent.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
-          tail -c 2000 ../agent.log || true
+            --output-format stream-json --verbose > ../agent.raw.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
+          # Only show the log tail when there are no private reference images; always scrub long strings.
+          if [ "${IMAGE_COUNT:-0}" = "0" ]; then python3 ../scripts/scrub-log.py ../agent.raw.log | tail -c 2000 || true; fi
 
       - name: Refusal check
         id: refusal
@@ -123,10 +166,16 @@ jobs:
           body=$(python3 -c "import json,sys;print(json.dumps({'status':'refused','message':open('work/REFUSED.md',encoding='utf-8').read()[:2000]},ensure_ascii=False))")
           scripts/callback.sh "$body"
 
+      - name: Tell the Worker the code is written
+        if: steps.refusal.outputs.refused != 'true'
+        run: scripts/callback.sh '{"status":"generating","message":"代码写好了，正在编译并跑测试，确认真的能用。"}'
+
       - name: Verify every gate (first attempt)
         id: verify1
         if: steps.refusal.outputs.refused != 'true'
         continue-on-error: true
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
         run: scripts/verify-app.sh work "$RUNNER_TEMP/verify1.log"
 
       - name: Claude Code repairs the failing gate (one attempt)
@@ -138,6 +187,7 @@ jobs:
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
         run: |
+          scripts/callback.sh '{"status":"generating","message":"第一次检查没有全部通过，AI 正在修复。"}'
           for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
             if [ -z "${!v:-}" ]; then unset "$v"; fi
           done
@@ -151,11 +201,13 @@ jobs:
           model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
           claude -p "$(cat "$RUNNER_TEMP/repair-prompt.txt")" --continue \
             "${model_args[@]}" --dangerously-skip-permissions --max-turns 120 \
-            --output-format stream-json --verbose >> ../agent.log 2>&1 || echo "::warning::repair run exited with an error"
+            --output-format stream-json --verbose >> ../agent.raw.log 2>&1 || echo "::warning::repair run exited with an error"
 
       - name: Verify every gate (after repair)
         id: verify2
         if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
         run: scripts/verify-app.sh work "$RUNNER_TEMP/verify2.log"
 
       - name: Show the verification log on failure
@@ -179,7 +231,10 @@ jobs:
         env:
           SLUG: ${{ steps.meta.outputs.slug }}
         run: |
+          # The reference images are private: they must never reach the source zip (public release).
+          rm -f work/ref-*
           rm -rf work/node_modules work/dist work/src-tauri/target work/src-tauri/gen work/CLAUDE.md
+          rm -rf work/uniapp/node_modules work/uniapp/dist work/uniapp/unpackage
           mv work "$SLUG"
           zip -qr source.zip "$SLUG" -x '*/node_modules/*' '*/target/*' '*/.DS_Store'
 
@@ -190,8 +245,14 @@ jobs:
           path: source.zip
           if-no-files-found: error
 
+      # The agent log goes to the public repository's run page. With private reference images the agent
+      # may describe or echo them, so no log is attached then; otherwise long strings are scrubbed first.
+      - name: Scrub the agent log
+        if: always() && inputs.image_count == '0'
+        run: if [ -f agent.raw.log ]; then python3 scripts/scrub-log.py agent.raw.log agent.log; fi
+
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && inputs.image_count == '0'
         with:
           name: agent-log
           path: agent.log
@@ -228,12 +289,14 @@ jobs:
         working-directory: app
         run: |
           pnpm install --no-frozen-lockfile
-          pnpm tauri build
+          # NSIS only: the MSI (WiX) step cannot encode non-ASCII product names such as Chinese
+          # (error LGHT0311, code page 1252); NSIS handles Unicode.
+          pnpm tauri build --bundles nsis
       - name: Collect installers
         shell: bash
         run: |
           mkdir -p out
-          find app/src-tauri/target -path '*/bundle/*' \( -name '*-setup.exe' -o -name '*.msi' \) -exec cp {} out/ \;
+          find app/src-tauri/target -path '*/bundle/*' -name '*-setup.exe' -exec cp {} out/ \;
           ls -la out
       - name: Report failure
         if: failure()
@@ -302,12 +365,20 @@ jobs:
         run: unzip -q source.zip && mv "$SLUG" app
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
-      - uses: android-actions/setup-android@v3
+      # No android-actions/setup-android: it fails on ubuntu-24.04 ("Failed to find package 'tools'").
+      # The runner image already ships the Android SDK and cmdline-tools.
       - name: Install SDK, NDK and build tools
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0" >/dev/null
-          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKM" || SDKM=$(command -v sdkmanager)
+          yes | "$SDKM" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDKM" --sdk_root="$SDK" --install "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "NDK_HOME=$SDK/ndk/${NDK_VERSION}"
+          } >> "$GITHUB_ENV"
       - uses: pnpm/action-setup@v4
         with: { version: 10 }
       - uses: actions/setup-node@v4
@@ -346,9 +417,86 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: bin-android, path: out/*, if-no-files-found: error }
 
+  web:
+    needs: generate
+    if: needs.generate.outputs.refused != 'true' && (contains(format(',{0},', inputs.platforms), ',h5,') || contains(format(',{0},', inputs.platforms), ',weixin,'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SLUG: ${{ needs.generate.outputs.slug }}
+      PLATFORMS: ${{ inputs.platforms }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker the web builds started
+        run: |
+          case ",$PLATFORMS," in *,h5,*) scripts/callback.sh '{"status":"building","platform":"h5"}' ;; esac
+          case ",$PLATFORMS," in *,weixin,*) scripts/callback.sh '{"status":"building","platform":"weixin"}' ;; esac
+      - uses: actions/download-artifact@v4
+        with: { name: source }
+      - name: Unpack source
+        run: unzip -q source.zip && mv "$SLUG" app
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install dependencies
+        id: install
+        working-directory: app/uniapp
+        run: npm install --no-audit --no-fund
+
+      - name: Build H5
+        id: h5
+        if: contains(format(',{0},', inputs.platforms), ',h5,') && steps.install.outcome == 'success'
+        continue-on-error: true
+        working-directory: app/uniapp
+        run: |
+          npm run build:h5
+          test -f dist/build/h5/index.html
+          # Static site folder + a short how-to, zipped as <slug>-h5.zip.
+          stage="$RUNNER_TEMP/h5/${SLUG}-h5"
+          mkdir -p "$stage" "$GITHUB_WORKSPACE/out-h5"
+          cp -R dist/build/h5/. "$stage/"
+          printf '%s\n' "把整个文件夹放到任意网站空间（Nginx、OSS、Pages 等）即可访问。" \
+            "本机试用：在这个文件夹里运行  npx serve  再打开提示的网址（不能直接双击 index.html）。" > "$RUNNER_TEMP/h5/README.txt"
+          (cd "$RUNNER_TEMP/h5" && zip -qr -X "$GITHUB_WORKSPACE/out-h5/${SLUG}-h5.zip" . -x '*/.DS_Store')
+      - name: Build WeChat mini-program
+        id: weixin
+        if: contains(format(',{0},', inputs.platforms), ',weixin,') && steps.install.outcome == 'success'
+        continue-on-error: true
+        working-directory: app/uniapp
+        run: |
+          npm run build:mp-weixin
+          test -f dist/build/mp-weixin/app.json
+          test -f dist/build/mp-weixin/project.config.json
+          stage="$RUNNER_TEMP/wx/${SLUG}-weixin-miniprogram"
+          mkdir -p "$stage" "$GITHUB_WORKSPACE/out-weixin"
+          cp -R dist/build/mp-weixin/. "$stage/"
+          printf '%s\n' "1. 解压后，打开微信开发者工具 -> 导入项目 -> 选择文件夹 ${SLUG}-weixin-miniprogram。" \
+            "2. AppID 填你自己的小程序 AppID（mp.weixin.qq.com 注册）；不填则用游客模式，只能在电脑上预览。" \
+            "3. 预览、上传，然后到小程序后台提交审核、发布。" > "$RUNNER_TEMP/wx/README.txt"
+          (cd "$RUNNER_TEMP/wx" && zip -qr -X "$GITHUB_WORKSPACE/out-weixin/${SLUG}-weixin-miniprogram.zip" . -x '*/.DS_Store')
+
+      - name: Report failed builds
+        if: ${{ !cancelled() }}
+        env:
+          INSTALL_OUTCOME: ${{ steps.install.outcome }}
+          H5_OUTCOME: ${{ steps.h5.outcome }}
+          WEIXIN_OUTCOME: ${{ steps.weixin.outcome }}
+        run: |
+          wanted() { case ",$PLATFORMS," in *,"$1",*) return 0 ;; *) return 1 ;; esac; }
+          if wanted h5 && { [ "$H5_OUTCOME" = failure ] || [ "$INSTALL_OUTCOME" = failure ]; }; then
+            scripts/callback.sh '{"status":"building","platform":"h5","platform_status":"failed"}'
+          fi
+          if wanted weixin && { [ "$WEIXIN_OUTCOME" = failure ] || [ "$INSTALL_OUTCOME" = failure ]; }; then
+            scripts/callback.sh '{"status":"building","platform":"weixin","platform_status":"failed"}'
+          fi
+      - uses: actions/upload-artifact@v4
+        with: { name: bin-h5, path: out-h5/*, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: bin-weixin, path: out-weixin/*, if-no-files-found: ignore }
+
   publish:
-    needs: [generate, windows, macos, android]
-    if: always() && needs.generate.result == 'success' && needs.generate.outputs.refused != 'true'
+    needs: [generate, windows, macos, android, web]
+    # !cancelled(): a run the user cancelled must not publish or send a misleading done callback.
+    if: ${{ !cancelled() && needs.generate.result == 'success' && needs.generate.outputs.refused != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -360,6 +508,7 @@ jobs:
       WINDOWS_RESULT: ${{ needs.windows.result }}
       MACOS_RESULT: ${{ needs.macos.result }}
       ANDROID_RESULT: ${{ needs.android.result }}
+      WEB_RESULT: ${{ needs.web.result }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

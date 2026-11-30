@@ -1,7 +1,10 @@
 # prompt2app app factory
 
-Turns one sentence into a real Tauri 2 application and its installers:
-Windows (`.exe` / `.msi`), macOS (universal `.dmg`) and Android (signed `.apk`), plus the full source zip.
+Turns one sentence into a real application and its deliverables:
+- **Tauri 2** project: Windows (`.exe` / `.msi`), macOS (universal `.dmg`) and Android (signed `.apk`).
+- **uni-app** (Vue 3 + TypeScript) project: an **H5 website** (`<slug>-<version>-h5.zip`, static files, hash routing) and a
+  **WeChat mini-program** package (`<slug>-<version>-weixin-miniprogram.zip`, to import into WeChat DevTools with the user's own AppID).
+- The full source zip. Platforms ticked together share one design; web-only requests skip the Tauri project.
 
 The `prompt2app.dev` Worker dispatches `.github/workflows/build-app.yml` through the GitHub REST API.
 The workflow reports every stage back to the Worker, and the installers are published as a GitHub
@@ -16,11 +19,21 @@ need to visit GitHub.
 | `windows` | windows-latest | `pnpm tauri build` on the same source (only if requested). |
 | `macos` | macos-latest | `pnpm tauri build --target universal-apple-darwin` (only if requested). |
 | `android` | ubuntu | `tauri android build --apk`, then zipalign + apksigner. |
+| `web` | ubuntu | Rebuilds the uni-app source: `npm run build:h5` and `npm run build:mp-weixin`, zips both (only if requested). |
 | `publish` | ubuntu | Renames files (`<slug>-<version>-…`), creates or updates release `job-<id>`, and sends the final signed `done` callback with per-platform states. Runs even when a platform failed (partial success). |
 
 Each callback goes through `scripts/callback.sh`: an HMAC-SHA256 over `"<unix time>.<nonce>.<body>"` with
 `CALLBACK_SECRET`, sent as `X-P2A-Signature`. The Worker rejects timestamps older than 5 minutes and any
 nonce it has already seen.
+
+## Private reference images
+
+The Worker can attach up to 5 user images to a job (`image_count` input). They are **not** workflow inputs and
+have no URL: `scripts/fetch-images.sh` downloads `ref-1.<ext>` … from `GET /api/factory/jobs/<id>/images/<n>`,
+signed per request with `CALLBACK_SECRET` (HMAC over `<time>.<nonce>.GET <path>`, one-time nonce, 5 minute window)
+and then reports `images_fetched`, after which the endpoint closes. Claude Code reads them as visual references
+(`agent/CLAUDE.md`). They are removed before the source zip is built, and when a job has images no agent log is
+published (the log goes to this public repository's run page); otherwise `scripts/scrub-log.py` shortens long strings first.
 
 ## One-time setup (after the repo is created on GitHub)
 
