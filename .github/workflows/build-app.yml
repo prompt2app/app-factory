@@ -72,7 +72,9 @@ env:
 jobs:
   generate:
     if: inputs.mode != 'rebuild'
-    runs-on: ubuntu-24.04
+    # vars.GEN_RUNNER = "self": our own always-on machine (runner/README.md) with everything preinstalled
+    # and warm build caches. Unset (or anything else): GitHub's ubuntu-24.04, installing tools every run.
+    runs-on: ${{ vars.GEN_RUNNER == 'self' && fromJSON('["self-hosted","p2a-gen"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
       refused: ${{ steps.refusal.outputs.refused }}
@@ -97,18 +99,20 @@ jobs:
           echo "web=$web" >> "$GITHUB_OUTPUT"
 
       - name: System dependencies (Tauri 2 on Linux)
-        if: steps.plan.outputs.desktop == 'true'
+        if: steps.plan.outputs.desktop == 'true' && runner.environment == 'github-hosted'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
             libssl-dev libayatana-appindicator3-dev librsvg2-dev python3-pil
 
       - uses: pnpm/action-setup@v4
+        if: runner.environment == 'github-hosted'
         with: { version: 10 }
       - uses: actions/setup-node@v4
+        if: runner.environment == 'github-hosted'
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.plan.outputs.desktop == 'true'
+        if: steps.plan.outputs.desktop == 'true' && runner.environment == 'github-hosted'
         with: { components: clippy }
 
       - name: Prepare workspace
@@ -226,7 +230,7 @@ jobs:
           for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
             if [ -z "${!v:-}" ]; then unset "$v"; fi
           done
-          npm install -g @anthropic-ai/claude-code >/dev/null
+          if [ "${P2A_PREINSTALLED:-}" != "1" ]; then npm install -g @anthropic-ai/claude-code >/dev/null; fi
           cd work
           model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
           task="Read CLAUDE.md and REQUEST.md, then build the app exactly as CLAUDE.md requires. Keep going until every build and test command passes."
