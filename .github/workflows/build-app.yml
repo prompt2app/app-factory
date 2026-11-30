@@ -76,6 +76,10 @@ jobs:
     # and warm build caches. Unset (or anything else): GitHub's ubuntu-24.04, installing tools every run.
     runs-on: ${{ vars.GEN_RUNNER == 'self' && fromJSON('["self-hosted","p2a-gen"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
+    # actions: read lets runner/session-store.py check which job this runner is running.
+    permissions:
+      contents: read
+      actions: read
     outputs:
       refused: ${{ steps.refusal.outputs.refused }}
       slug: ${{ steps.meta.outputs.slug }}
@@ -205,6 +209,25 @@ jobs:
             done
           fi
 
+      # Own machine only: continue the previous round's conversation (runner/session-store.py). Always called,
+      # also without a parent, so this job's one restore is used up before the AI starts.
+      - name: Restore the previous round's conversation
+        id: session
+        if: runner.environment == 'self-hosted'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PARENT_ID: ${{ inputs.mode == 'revise' && inputs.parent_id || '' }}
+        run: |
+          code=$(curl -s -o "$RUNNER_TEMP/session.tgz" -w '%{http_code}' -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            "http://172.17.0.1:8790/restore?parent=$PARENT_ID" || true)
+          if [ "$code" = "200" ] && mkdir -p ~/.claude && tar -xzf "$RUNNER_TEMP/session.tgz" -C ~/.claude; then
+            echo "resumed=true" >> "$GITHUB_OUTPUT"; echo "Continuing the conversation of job $PARENT_ID"
+          else
+            echo "No saved conversation (HTTP $code), starting fresh"
+          fi
+          rm -f "$RUNNER_TEMP/session.tgz"
+
       - name: Resolve model
         id: model
         run: |
@@ -225,6 +248,7 @@ jobs:
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
           MODE: ${{ inputs.mode }}
+          RESUMED: ${{ steps.session.outputs.resumed }}
         run: |
           # Empty secrets must be unset, not exported as "": the CLI would use them as-is.
           for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
@@ -237,10 +261,16 @@ jobs:
           if [ "$MODE" = "revise" ]; then
             task="Read CLAUDE.md (especially the section 'Revising an existing app') and REQUEST.md. The current directory is an existing, working app: apply the change request with minimal, focused edits, keep every existing feature working, set the new version, and update CHANGELOG.md and README.md. Keep going until every build and test command passes."
           fi
+          resume_args=()
+          if [ "$MODE" = "revise" ] && [ "$RESUMED" = "true" ]; then
+            # Same conversation as the previous round: the agent already knows the code and why it is so.
+            resume_args=(--continue)
+            task="New round of this same conversation. REQUEST.md now holds the user's NEXT change request (it replaced the previous one): read it again, together with CLAUDE.md's section 'Revising an existing app'. The files on disk are exactly what the previous round published (node_modules and build output were removed; reinstall as needed). Apply the change with minimal, focused edits, keep every existing feature working, set the new version, and update CHANGELOG.md and README.md. Keep going until every build and test command passes."
+          fi
           # Live progress for the page (intent, the agent's task list, recent steps, closing summary): scripts/activity.py.
           rm -f ../agent.stop; touch ../agent.raw.log
           python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop & watcher=$!
-          claude -p "$task" \
+          claude -p "$task" "${resume_args[@]}" \
             "${model_args[@]}" \
             --dangerously-skip-permissions --max-turns 300 \
             --output-format stream-json --verbose > ../agent.raw.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
@@ -333,6 +363,19 @@ jobs:
       - name: Show the verification log on failure
         if: failure() && steps.refusal.outputs.refused != 'true'
         run: cat "$RUNNER_TEMP/verify2.log" "$RUNNER_TEMP/verify1.log" 2>/dev/null | tail -c 6000 || true
+
+      # Own machine only: keep this round's conversation for the next one (runner/session-store.py).
+      - name: Save this round's conversation
+        if: success() && runner.environment == 'self-hosted' && steps.refusal.outputs.refused != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d ~/.claude/projects ] || exit 0
+          tar -czf "$RUNNER_TEMP/session.tgz" -C ~/.claude projects
+          curl -s -o /dev/null -w 'save: HTTP %{http_code}\n' -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Content-Type: application/gzip' --data-binary @"$RUNNER_TEMP/session.tgz" http://172.17.0.1:8790/save || true
+          rm -f "$RUNNER_TEMP/session.tgz"
 
       - name: App metadata
         id: meta

@@ -7,6 +7,16 @@
 - 环境（Node 22、pnpm 10、Rust + clippy、Tauri 依赖、Claude Code、gh、pandoc…）都在镜像 `p2a-runner:latest` 里
 - 编译缓存放在主机 `/srv/p2a/cache`：npm / pnpm / cargo registry 共用，cargo target 每个编译机一份（`target-1`、`target-2`）
 
+## 对话不断（AI 记得前几轮）
+
+每轮结束时把 Claude Code 的会话（`~/.claude/projects`）存到主机 `/srv/p2a/state/<任务号>.tgz`；下一轮修改开工前取回上一轮的，
+用 `claude --continue` 接着同一段对话聊，AI 不用重新读一遍代码，也知道之前为什么这么改。
+
+- 存取服务：`session-store.py`（主机 `/srv/p2a/session-store.py`，systemd `p2a-session-store`），只监听 Docker 网桥 `172.17.0.1:8790`
+- 认人不认请求：按来源 IP 找到容器，再问 GitHub 这台编译机此刻在跑哪个任务；每个任务只能取一次、存一次，取发生在 AI 开工前
+- 30 天没用的会话自动删除（`/etc/cron.d/p2a-session-clean`）
+- 跑在 GitHub 机器上的任务没有这一步，照旧从头读代码
+
 ## 开关
 
 仓库变量 `GEN_RUNNER=self` 时用这台主机；删掉这个变量就回到 GitHub 的 ubuntu-24.04：
