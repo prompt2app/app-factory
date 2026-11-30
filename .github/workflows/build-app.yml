@@ -695,8 +695,117 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: bin-weixin, path: out-weixin/*, if-no-files-found: ignore }
 
+  early-windows:
+    # Publishes this platform's files right away so they can be downloaded while other platforms still build.
+    # A separate job: the build job runs AI-written code and must not hold a token that can write releases.
+    needs: [generate, prepare, windows]
+    if: ${{ !cancelled() && needs.windows.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
+      PLATFORMS: ${{ inputs.platforms }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: artifacts/source }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: "bin-*", path: artifacts }
+      - name: Publish windows now
+        continue-on-error: true
+        env:
+          ARTIFACT_DIR: artifacts
+        run: python3 scripts/publish_platform.py windows
+
+  early-macos:
+    # Publishes this platform's files right away so they can be downloaded while other platforms still build.
+    # A separate job: the build job runs AI-written code and must not hold a token that can write releases.
+    needs: [generate, prepare, macos]
+    if: ${{ !cancelled() && needs.macos.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
+      PLATFORMS: ${{ inputs.platforms }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: artifacts/source }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: "bin-*", path: artifacts }
+      - name: Publish macos now
+        continue-on-error: true
+        env:
+          ARTIFACT_DIR: artifacts
+        run: python3 scripts/publish_platform.py macos
+
+  early-android:
+    # Publishes this platform's files right away so they can be downloaded while other platforms still build.
+    # A separate job: the build job runs AI-written code and must not hold a token that can write releases.
+    needs: [generate, prepare, android]
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
+      PLATFORMS: ${{ inputs.platforms }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: artifacts/source }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: "bin-*", path: artifacts }
+      - name: Publish android now
+        continue-on-error: true
+        env:
+          ARTIFACT_DIR: artifacts
+        run: python3 scripts/publish_platform.py android
+
+  early-web:
+    # Publishes this platform's files right away so they can be downloaded while other platforms still build.
+    # A separate job: the build job runs AI-written code and must not hold a token that can write releases.
+    needs: [generate, prepare, web]
+    if: ${{ !cancelled() && needs.web.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
+      PLATFORMS: ${{ inputs.platforms }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: artifacts/source }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: "bin-*", path: artifacts }
+      - name: Publish web now
+        continue-on-error: true
+        env:
+          ARTIFACT_DIR: artifacts
+        run: python3 scripts/publish_platform.py web
+
   publish:
-    needs: [generate, prepare, windows, macos, android, web]
+    # early-*: wait for them so they never race publish.py on creating the release.
+    needs: [generate, prepare, windows, macos, android, web, early-windows, early-macos, early-android, early-web]
     # !cancelled(): a run the user cancelled must not publish or send a misleading done callback.
     if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04
