@@ -22,8 +22,9 @@
 #   an existing app. generate unpacks the parent's source zip (release job-<parent_id>) as the working project and
 #   Claude Code applies the change request (agent/CLAUDE.md "Revising an existing app"); the version is pinned to
 #   `version`. Revise only changes the CODE: nothing is compiled (no verification gates, no repair try, no installer
-#   or H5 / mini-program build); the source zip is published to release job-<job_id> and every platform is reported
+#   or mini-program build); the source zip is published to release job-<job_id> and those platforms are reported
 #   "unbuilt". The user packages them later with 打包 (rebuild mode), which compiles and reports build errors.
+#   Exception: the H5 website IS built (cheap Linux job) so the /app/ page can show the change in its online preview.
 #
 # Every status update goes to the Worker through scripts/callback.sh (HMAC-signed).
 #
@@ -243,6 +244,14 @@ jobs:
           # Only show the log tail when there are no private reference images; always scrub long strings.
           if [ "${IMAGE_COUNT:-0}" = "0" ]; then python3 ../scripts/scrub-log.py ../agent.raw.log | tail -c 2000 || true; fi
 
+      # AI usage so far (scripts/usage.py), before any final status: a run past the free daily count is charged by it.
+      - name: Report AI usage
+        if: always()
+        continue-on-error: true
+        run: |
+          body=$(python3 scripts/usage.py agent.raw.log || true)
+          if [ -n "$body" ]; then scripts/callback.sh "$body"; fi
+
       - name: Refusal check
         id: refusal
         run: |
@@ -260,7 +269,7 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: |
           if [ "$MODE" = "revise" ]; then
-            scripts/callback.sh '{"status":"generating","message":"代码改好了，正在保存源码（这次不编译，需要安装包时点「打包」）。"}'
+            scripts/callback.sh '{"status":"generating","message":"代码改好了，正在保存源码（安装包要用时再点「打包」）。"}'
           else
             scripts/callback.sh '{"status":"generating","message":"代码写好了，正在编译并跑测试，确认真的能用。"}'
           fi
@@ -301,6 +310,14 @@ jobs:
             "${model_args[@]}" --dangerously-skip-permissions --max-turns 120 \
             --output-format stream-json --verbose >> ../agent.raw.log 2>&1 || echo "::warning::repair run exited with an error"
           touch ../agent.stop; wait "$watcher" || true
+
+      # AI usage so far (scripts/usage.py), before any final status: a run past the free daily count is charged by it.
+      - name: Report AI usage (with the repair run)
+        if: always() && steps.verify1.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          body=$(python3 scripts/usage.py agent.raw.log || true)
+          if [ -n "$body" ]; then scripts/callback.sh "$body"; fi
 
       - name: Verify every gate (after repair)
         id: verify2
@@ -628,12 +645,13 @@ jobs:
 
   web:
     needs: [generate, prepare]
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && inputs.mode != 'revise' && (contains(format(',{0},', inputs.platforms), ',h5,') || contains(format(',{0},', inputs.platforms), ',weixin,')) }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && (contains(format(',{0},', inputs.platforms), ',h5,') || (inputs.mode != 'revise' && contains(format(',{0},', inputs.platforms), ',weixin,'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
-      PLATFORMS: ${{ inputs.platforms }}
+      # Revise (修改) builds only the H5 website, for the online preview; the mini-program waits for 打包.
+      PLATFORMS: ${{ inputs.mode == 'revise' && 'h5' || inputs.platforms }}
     steps:
       - uses: actions/checkout@v4
       - name: Tell the Worker the web builds started
@@ -653,7 +671,7 @@ jobs:
 
       - name: Build H5
         id: h5
-        if: contains(format(',{0},', inputs.platforms), ',h5,') && steps.install.outcome == 'success'
+        if: contains(format(',{0},', env.PLATFORMS), ',h5,') && steps.install.outcome == 'success'
         continue-on-error: true
         working-directory: app/uniapp
         run: |
@@ -668,7 +686,7 @@ jobs:
           (cd "$RUNNER_TEMP/h5" && zip -qr -X "$GITHUB_WORKSPACE/out-h5/${SLUG}-h5.zip" . -x '*/.DS_Store')
       - name: Build WeChat mini-program
         id: weixin
-        if: contains(format(',{0},', inputs.platforms), ',weixin,') && steps.install.outcome == 'success'
+        if: contains(format(',{0},', env.PLATFORMS), ',weixin,') && steps.install.outcome == 'success'
         continue-on-error: true
         working-directory: app/uniapp
         run: |

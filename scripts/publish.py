@@ -13,8 +13,8 @@ Environment:
   ARTIFACT_DIR (default: artifacts, filled by actions/download-artifact)
   MODE ("rebuild": PLATFORMS lists only the recompiled platforms; the source zip already is in the
        release and is not uploaded again; the done callback says rebuild=true so the Worker merges;
-       "revise": only the code changed, the windows/macos/android jobs did not run on purpose and are
-       reported "unbuilt" (the user packages them later); H5 / mini-program are built as usual)
+       "revise": only the code changed; windows/macos/android/mini-program did not build on purpose and are
+       reported "unbuilt" (the user packages them later); the H5 website is built for the online preview)
 """
 import json
 import os
@@ -147,7 +147,7 @@ def main():
     for platform in PLATFORM_ORDER:
         if platform not in requested:
             continue
-        if mode == "revise":  # 修改 only changes code; every platform is packaged later (打包)
+        if mode == "revise" and platform != "h5":  # 修改 only changes code (plus the H5 site for the preview); the rest waits for 打包
             platform_status[platform] = "unbuilt"
             continue
         outcome = platform_outcome(platform, os.environ.get(RESULT_VARS[platform], "failure"))
