@@ -1,0 +1,190 @@
+# prompt2app dev session (修改会话常驻开发环境): a long-running job that applies change requests one after another
+# while the user keeps the app's conversation page (/app/?id=...) open.
+#
+# Dispatched by the prompt2app.dev Worker (POST /repos/.../actions/workflows/dev-session.yml/dispatches) when the
+# page opens a session. The machine can only connect out, so it long-polls the Worker for the next change request:
+#   1. session  prepares work/ once (head version's source, dependencies, a git snapshot), says ready, then runs
+#               scripts/session.py: next -> one revise round (Claude Code --continue, H5 build with one repair try,
+#               files uploaded straight to the Worker so the preview works at once, done callback) -> next ...
+#               The Worker says stop when the page has been gone for 2 minutes, nothing happened for 10 minutes,
+#               or the session is 5 hours old. Every round's files are kept in rounds/<id>/ (artifact, 1 day).
+#   2. publish  no AI-written code runs here, so only this job may write releases. The artifact comes from the job
+#               where AI-written code ran, so it never decides what is published: the Worker lists the done rounds
+#               of this session with each file's sha256 (signed GET /api/factory/sessions/<sid>/rounds); only those,
+#               hash-checked, become release job-<id>; then the Worker is told {"published":true} and drops its copy.
+# Windows / macOS / Android installers and the mini-program are not built here: 打包 (build-app.yml rebuild) does that.
+# Contract with the Worker: docs/superpowers/specs/2026-11-30-dev-session-design.md (prompt2app repository).
+#
+# Secrets: ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY and CALLBACK_SECRET, as in build-app.yml.
+# Variables: CLAUDE_MODEL (optional default model).
+name: dev-session
+run-name: "session ${{ inputs.session_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      session_id: { description: "session id (uuid)", required: true, type: string }
+      head_id:    { description: "job id (uuid) of the version to start from", required: true, type: string }
+      platforms:  { description: "comma list of: windows,macos,android,h5,weixin", required: true, type: string, default: "h5" }
+      origin:     { description: "Worker origin, e.g. https://prompt2app.dev", required: true, type: string }
+
+# Least privilege by default; only the publish job may write to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: session-${{ inputs.session_id }}
+  cancel-in-progress: false
+
+# Inputs are passed through env, never interpolated into shell scripts (no injection surface).
+env:
+  SESSION_ID: ${{ inputs.session_id }}
+  HEAD_ID: ${{ inputs.head_id }}
+  PLATFORMS: ${{ inputs.platforms }}
+  ORIGIN: ${{ inputs.origin }}
+  CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+
+jobs:
+  session:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - name: Note the start time
+        run: echo "JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        # AI-written code runs in this job: no token left in .git/config.
+        with: { persist-credentials: false }
+
+      # AI-written code (npm scripts, Claude Code) runs later in this job and can write anywhere in the checkout:
+      # every factory script runs from a copy outside it, owned by root and read-only.
+      - name: Freeze the factory scripts
+        run: |
+          dest="$RUNNER_TEMP/factory"
+          mkdir -p "$dest"
+          cp -R scripts "$dest/scripts"
+          chmod -R a-w,a+rX "$dest"
+          sudo chown -R root:root "$dest" || echo "::warning::could not hand the scripts to root"
+          echo "FACTORY=$dest" >> "$GITHUB_ENV"
+          echo "PYTHONDONTWRITEBYTECODE=1" >> "$GITHUB_ENV"
+
+      - name: Check inputs
+        run: |
+          printf '%s' "$SESSION_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad session_id"; exit 1; }
+          printf '%s' "$HEAD_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad head_id"; exit 1; }
+          printf '%s' "$ORIGIN" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$' || { echo "::error::bad origin"; exit 1; }
+          printf '%s' "$PLATFORMS" | grep -Eq '^[a-z0-9,]{1,80}$' || { echo "::error::bad platforms"; exit 1; }
+
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code >/dev/null
+
+      - name: Prepare workspace
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The head version's source (release job-<head_id>, else the Worker's copy): <slug>/... unpacked into work/.
+          "$FACTORY/scripts/fetch-source.sh" "$HEAD_ID" "$RUNNER_TEMP/head.zip"
+          top=$(unzip -Z1 "$RUNNER_TEMP/head.zip" | awk -F/ 'NR==1{print $1}')
+          printf '%s' "$top" | grep -Eq '^[a-z0-9-]{1,60}$' || { echo "::error::unexpected top folder in the source"; exit 1; }
+          unzip -q "$RUNNER_TEMP/head.zip" -d "$RUNNER_TEMP/head"
+          mkdir -p work
+          cp -R "$RUNNER_TEMP/head/$top/." work/
+          test -f work/app.json || { echo "::error::app.json missing from the source"; exit 1; }
+          cp agent/CLAUDE.md work/CLAUDE.md
+          # The uni-app project starts from the official CLI template when the app has none yet (retry: GitHub tarball).
+          case ",$PLATFORMS," in
+            *,h5,*|*,weixin,*)
+              if [ ! -f work/uniapp/package.json ]; then
+                for i in 1 2 3; do
+                  rm -rf work/uniapp
+                  if npx --yes degit dcloudio/uni-preset-vue#vite-ts work/uniapp; then break; fi
+                  if [ "$i" = 3 ]; then echo "::error::could not fetch the uni-app template"; exit 1; fi
+                  sleep 5
+                done
+              fi
+              ;;
+          esac
+
+      - name: Install dependencies
+        env:
+          CALLBACK_SECRET: ""
+        run: |
+          retry() { for i in 1 2 3; do "$@" && return 0; echo "attempt $i failed: $*"; sleep $((i * 10)); done; return 1; }
+          if [ -f work/uniapp/package.json ]; then (cd work/uniapp && retry npm install --no-audit --no-fund); fi
+          if [ -f work/package.json ]; then (cd work && retry pnpm install --no-frozen-lockfile); fi
+
+      - name: Snapshot the workspace (git)
+        working-directory: work
+        env:
+          CALLBACK_SECRET: ""
+        run: |
+          # A .git inside the source (or written by an install script) could carry hooks / fsmonitor: start clean.
+          rm -rf .git
+          git init -q -b main
+          git config user.name "prompt2app"
+          git config user.email "factory@prompt2app.invalid"
+          printf '%s\n' node_modules dist unpackage target > .git/info/exclude
+          git -c core.hooksPath=/dev/null -c core.fsmonitor=false add -A
+          git -c core.hooksPath=/dev/null -c core.fsmonitor=false commit -q -m "head $HEAD_ID"
+
+      - name: Resolve model
+        id: model
+        env:
+          DEFAULT_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
+        run: |
+          # Allow-list, as in build-app.yml.
+          case "$DEFAULT_MODEL" in
+            claude-sonnet-5-5|claude-opus-5-5) m="$DEFAULT_MODEL" ;;
+            *) echo "::warning::model '$DEFAULT_MODEL' is not allowed, using claude-sonnet-5-5"; m=claude-sonnet-5-5 ;;
+          esac
+          echo "model=$m" >> "$GITHUB_OUTPUT"
+
+      # ready -> next / round / next ... -> end (scripts/session.py).
+      - name: Run the session
+        id: run
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+          WORK_DIR: work
+          ROUNDS_DIR: rounds
+          LOG_DIR: ${{ runner.temp }}/session-logs
+        run: python3 -u "$FACTORY/scripts/session.py"
+
+      # Setup failed (or the run was cancelled): tell the Worker at once instead of letting it time out.
+      - name: Tell the Worker the session ended
+        if: (failure() || cancelled()) && steps.run.outcome != 'success'
+        run: python3 "$FACTORY/scripts/session.py" end setup_failed
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rounds
+          path: rounds/
+          retention-days: 1
+          if-no-files-found: ignore
+
+  publish:
+    # A separate job: the session job runs AI-written code and must not hold a token that can write releases.
+    needs: session
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        id: download
+        continue-on-error: true
+        with: { name: rounds, path: rounds }
+      - name: Publish every round and tell the Worker
+        if: steps.download.outcome == 'success'
+        run: python3 scripts/publish_rounds.py rounds

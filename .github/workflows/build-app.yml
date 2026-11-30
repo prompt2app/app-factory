@@ -126,7 +126,8 @@ jobs:
             # Start from the parent's published source: <slug>/... unpacked into work/.
             printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
             printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad version"; exit 1; }
-            gh release download "job-$PARENT_ID" --repo "$GITHUB_REPOSITORY" --pattern '*-source.zip' --output "$RUNNER_TEMP/parent.zip"
+            # Release job-<parent_id>, else the Worker's copy (a dev-session round not published yet): scripts/fetch-source.sh.
+            scripts/fetch-source.sh "$PARENT_ID" "$RUNNER_TEMP/parent.zip"
             top=$(unzip -Z1 "$RUNNER_TEMP/parent.zip" | awk -F/ 'NR==1{print $1}')
             printf '%s' "$top" | grep -Eq '^[a-z0-9-]{1,60}$' || { echo "::error::unexpected top folder in the parent source"; exit 1; }
             unzip -q "$RUNNER_TEMP/parent.zip" -d "$RUNNER_TEMP/parent"
@@ -429,7 +430,8 @@ jobs:
       - name: Fetch the source zip from the release
         id: src
         run: |
-          gh release download "job-$JOB_ID" --repo "$GITHUB_REPOSITORY" --pattern '*-source.zip' --output source.zip
+          # Release job-<id>, else the Worker's copy (a dev-session round not published yet): scripts/fetch-source.sh.
+          scripts/fetch-source.sh "$JOB_ID" source.zip
           slug=$(unzip -Z1 source.zip | awk -F/ 'NR==1{print $1}')
           if ! printf '%s' "$slug" | grep -Eq '^[a-z0-9-]{1,60}$'; then echo "::error::unexpected top folder in source.zip"; exit 1; fi
           unzip -l source.zip "$slug/app.json" >/dev/null || { echo "::error::app.json missing from source.zip"; exit 1; }

@@ -26,6 +26,25 @@ Each callback goes through `scripts/callback.sh`: an HMAC-SHA256 over `"<unix ti
 `CALLBACK_SECRET`, sent as `X-P2A-Signature`. The Worker rejects timestamps older than 5 minutes and any
 nonce it has already seen.
 
+## Dev session (`dev-session.yml`)
+
+While a user keeps an app's conversation page open, the Worker dispatches `.github/workflows/dev-session.yml`
+(inputs `session_id`, `head_id`, `platforms`, `origin`). The `session` job prepares `work/` once (head source via
+`scripts/fetch-source.sh`, dependencies, a git snapshot), then `scripts/session.py` long-polls the Worker
+(`POST /api/factory/sessions/<sid>/next`, signed) and runs each change request as a revise round in the same
+workspace: `scripts/revise-request.sh` writes `REQUEST.md`, Claude Code continues the same conversation
+(`--continue` from the second run), the H5 site is built (one repair try), and the source zip / icon / H5 zip are
+uploaded straight to the Worker (`POST /api/factory/jobs/<id>/files/<name>`, HMAC over
+`<time>.<nonce>.POST <path> <sha256 of body>`) before the usual `done` callback (`"session": true`). Every 5 s
+`alive` tells the machine whether the round was cancelled (the AI process group is killed and the code restored).
+A refused, failed or cancelled round resets to the last good commit; the loop goes on. When the Worker says stop
+(page left, idle, 5 h), `end` is sent and `rounds/<id>/` is uploaded as a 1-day artifact. The `publish` job (the
+only one with `contents: write`, no AI code) turns each round into release `job-<id>` and sends `{"published":true}`.
+No installers are built in a session; 打包 still uses `build-app.yml`.
+
+`scripts/fetch-source.sh <job_id> <out.zip>` takes a source zip from release `job-<id>`, else from the Worker
+(`GET /api/factory/jobs/<id>/source`, signed): rounds not yet published are still found by 打包 and normal revises.
+
 ## Private reference images
 
 The Worker can attach up to 5 user images to a job (`image_count` input). They are **not** workflow inputs and
@@ -66,8 +85,8 @@ steps only log a warning and the build still completes.
 ## Local checks
 
 ```bash
-actionlint .github/workflows/build-app.yml   # brew install actionlint
-bash -n scripts/*.sh && python3 -m py_compile scripts/publish.py
+actionlint .github/workflows/*.yml   # brew install actionlint
+bash -n scripts/*.sh && python3 -m py_compile scripts/*.py
 ```
 
 Gateway credentials for local experiments go in `.env.local` (gitignored, never commit):
@@ -79,7 +98,9 @@ Gateway credentials for local experiments go in `.env.local` (gitignored, never 
 - `scripts/callback.sh`: signed status update to the Worker.
 - `scripts/verify-app.sh`: verification gates, writes the failing output for the repair step.
 - `scripts/publish.py`: artifacts → release → final callback.
+- `scripts/session.py`, `scripts/revise-request.sh`, `scripts/publish_rounds.py`, `scripts/fetch-source.sh`: dev session.
 - `.github/workflows/build-app.yml`: the pipeline.
+- `.github/workflows/dev-session.yml`: the dev session (one long-running job per open conversation page).
 
 ## Build capacity decision (2026-11-30)
 

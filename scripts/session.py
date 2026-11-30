@@ -1,0 +1,867 @@
+#!/usr/bin/env python3
+"""Dev session (修改会话常驻开发环境): one long-running job that applies change requests round after round.
+
+Runs inside .github/workflows/dev-session.yml after the workspace is ready (work/ holds the head version's source
+with dependencies installed and a git snapshot). The machine can only connect out, so it long-polls the Worker:
+
+  ready   POST /api/factory/sessions/<sid>/ready {"run_id"}           -> {"ok":true} | {"stop":true}
+  next    POST /api/factory/sessions/<sid>/next  {"head":"<job id>"}  -> {"job":{...}} | {"wait":true} | {"stop":true,...}
+  alive   POST /api/factory/jobs/<id>/alive {}                         -> {"cancelled":bool}   (every 5 s during a round)
+  files   POST /api/factory/jobs/<id>/files/<name>  (binary)           -> {"ok":true}
+  end     POST /api/factory/sessions/<sid>/end {"reason"}             -> {"ok":true}
+
+Each round is an ordinary revise job: status updates, activity, usage and the final done / failed / refused go
+through the job's normal callback (/api/callback/<id>). A round:
+  REQUEST.md (scripts/revise-request.sh) -> Claude Code (--continue from the session's second run on)
+  -> pin the version -> build (H5: npm run build:h5; desktop: pnpm build at the root) -> one repair try
+  -> source zip / icon / H5 zip uploaded to the Worker (copies kept in rounds/<id>/ for publish) -> git commit
+  -> done callback. Only a done callback the Worker accepted moves the head; otherwise the commit is rolled back.
+A refused, failed or cancelled round restores the code to the last good version (git) and the loop goes on.
+The machine keeps a map job id -> commit of every version it holds, so a round whose parent is an older version
+of this session starts from that version (and a parent it does not hold fails the round without touching code).
+Terminal callbacks (done / failed / refused) that could not be delivered are resent before the next poll.
+No release is written here: this job runs AI-written code and only has a read-only token. The workflow's publish
+job asks the Worker which rounds of this session are done (with the sha256 of each file the Worker accepted) and
+puts only those, hash-checked, into release job-<id> after the session ends (scripts/publish_rounds.py).
+
+Signatures: HMAC-SHA256 with CALLBACK_SECRET over "<unix time>.<nonce>.<raw>", the scheme of scripts/callback.sh.
+raw is the JSON body for POSTs, "POST <path> <sha256 hex of the body>" for file uploads and "GET <path>" for GETs.
+
+Usage:
+  session.py            ready, then the loop, then end
+  session.py end <reason>
+Environment:
+  SESSION_ID, HEAD_ID, PLATFORMS, ORIGIN, CALLBACK_SECRET, GITHUB_RUN_ID
+  CLAUDE_MODEL (resolved by the workflow), ANTHROPIC_* (passed to Claude Code only)
+  JOB_STARTED (unix time the job started; bounds the session inside the job timeout)
+  WORK_DIR (default work), ROUNDS_DIR (default rounds), LOG_DIR (default session-logs)
+"""
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import publish  # noqa: E402  (file names, icon extraction, labels: the same as a normal run)
+
+UUID = re.compile(r"^[0-9a-f-]{36}$")
+SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+FILE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,160}$")
+MAX_UPLOAD = 30 * 1024 * 1024
+DESKTOP = ("windows", "macos", "android")
+WEB = ("h5", "weixin")
+
+# Time budget: the job has timeout-minutes 330. No new round after NEW_ROUND_MIN; every process is cut at HARD_MIN.
+NEW_ROUND_MIN = 290
+HARD_MIN = 318
+CLAUDE_TIMEOUT = 45 * 60
+REPAIR_TIMEOUT = 20 * 60
+BUILD_TIMEOUT = 12 * 60
+INSTALL_TIMEOUT = 12 * 60
+ALIVE_EVERY = 5
+
+TASK = ("Read CLAUDE.md (especially the section 'Revising an existing app') and REQUEST.md. The current directory is "
+        "an existing, working app: apply the change request with minimal, focused edits, keep every existing feature "
+        "working, set the new version, and update CHANGELOG.md and README.md. Keep going until every build and test "
+        "command passes.")
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+class Cancelled(Exception):
+    """The user cancelled or deleted the running round (seen through alive)."""
+
+
+class OutOfTime(Exception):
+    """The job is about to hit its timeout."""
+
+
+# ---------------------------------------------------------------- signed HTTP
+
+
+def sign_headers(raw):
+    secret = os.environ.get("CALLBACK_SECRET", "")
+    ts = str(int(time.time()))
+    nonce = secrets.token_hex(16)
+    sig = hmac.new(secret.encode(), f"{ts}.{nonce}.".encode() + raw, hashlib.sha256).hexdigest()
+    return {"X-P2A-Timestamp": ts, "X-P2A-Nonce": nonce, "X-P2A-Signature": f"sha256={sig}"}
+
+
+def http_post(url, body, raw, content_type, timeout, method="POST"):
+    """One signed request. Returns (status, parsed JSON or None); status 0 for a network error."""
+    headers = {"user-agent": "prompt2app-factory"}
+    if body is not None:
+        headers["content-type"] = content_type
+    headers.update(sign_headers(raw))
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = resp.read()
+            status = resp.status
+    except urllib.error.HTTPError as err:
+        status, data = err.code, err.read() if err.fp else b""
+    except (urllib.error.URLError, OSError, ValueError) as err:
+        log(f"::warning::request to {url.split('?')[0]} failed: {err}")
+        return 0, None
+    try:
+        return status, json.loads(data.decode("utf-8")) if data else None
+    except ValueError:
+        return status, None
+
+
+def post_json(url, obj, timeout=30, tries=4):
+    """Signed JSON POST (raw = the body). Retries network errors and 5xx with backoff; a 4xx returns at once."""
+    body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+    status, data = 0, None
+    for attempt in range(tries):
+        status, data = http_post(url, body, body, "application/json", timeout)
+        if status and status < 500:
+            return status, data
+        if attempt + 1 < tries:
+            time.sleep(min(30, 2 * (2 ** attempt)))
+    return status, data
+
+
+def get_json(origin, path, timeout=30, tries=4):
+    """Signed GET (raw = "GET <path>"). Retries network errors and 5xx with backoff; a 4xx returns at once."""
+    status, data = 0, None
+    for attempt in range(tries):
+        status, data = http_post(origin + path, None, f"GET {path}".encode(), "", timeout, method="GET")
+        if status and status < 500:
+            return status, data
+        if attempt + 1 < tries:
+            time.sleep(min(30, 2 * (2 ** attempt)))
+    return status, data
+
+
+def upload_file(origin, job_id, path, tries=4):
+    """POST /api/factory/jobs/<id>/files/<name>; signed over 'POST <path> <sha256 hex of the body>'."""
+    name = path.name
+    if not FILE_NAME.match(name):
+        log(f"::warning::bad file name {name!r}, not uploaded")
+        return False
+    body = path.read_bytes()
+    if len(body) > MAX_UPLOAD:
+        log(f"::warning::{name} is {len(body)} bytes, over the 30 MB upload limit")
+        return False
+    url_path = f"/api/factory/jobs/{job_id}/files/{name}"
+    raw = f"POST {url_path} {hashlib.sha256(body).hexdigest()}".encode()
+    for attempt in range(tries):
+        status, data = http_post(origin + url_path, body, raw, "application/octet-stream", 180)
+        if status == 200 and isinstance(data, dict) and data.get("ok"):
+            return True
+        if status and 400 <= status < 500:
+            log(f"::warning::upload of {name} refused: HTTP {status} {data}")
+            return False
+        if attempt + 1 < tries:
+            time.sleep(min(30, 3 * (2 ** attempt)))
+    log(f"::warning::upload of {name} failed")
+    return False
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def child_env(extra=None, ai=False):
+    """Environment for child processes. AI-written code (Claude Code, npm scripts) never sees CALLBACK_SECRET."""
+    env = dict(os.environ)
+    if ai:
+        env.pop("CALLBACK_SECRET", None)
+        env.pop("GH_TOKEN", None)
+        env.pop("GITHUB_TOKEN", None)
+    for v in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+        if not env.get(v):
+            env.pop(v, None)  # empty secrets must be unset, not "": the CLI would use them as-is
+    if not ai:
+        for v in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+            env.pop(v, None)
+    env.update(extra or {})
+    return env
+
+
+def git_env():
+    """Environment for git: no factory secret and no model key (hooks, filters or an fsmonitor the AI may have
+    planted in work/.git must find nothing worth stealing)."""
+    env = child_env({"GIT_TERMINAL_PROMPT": "0"}, ai=True)
+    for v in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
+        env.pop(v, None)
+    return env
+
+
+def transient(status):
+    """No answer or a 5xx: the Worker may still take the request later."""
+    return not status or status >= 500
+
+
+def file_hash(path):
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def platforms_of(csv):
+    return [p for p in (csv or "").split(",") if p in publish.RULES]
+
+
+def tail(path, n):
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return ""
+    return data[-n:].decode("utf-8", errors="replace")
+
+
+# ---------------------------------------------------------------- session
+
+
+class Session:
+    def __init__(self):
+        self.sid = os.environ.get("SESSION_ID", "")
+        self.head = os.environ.get("HEAD_ID", "")
+        self.platforms = os.environ.get("PLATFORMS", "")
+        self.origin = os.environ.get("ORIGIN", "").rstrip("/")
+        self.run_id = os.environ.get("GITHUB_RUN_ID", "")
+        self.model = os.environ.get("CLAUDE_MODEL", "")
+        self.work = Path(os.environ.get("WORK_DIR", "work")).resolve()
+        self.rounds = Path(os.environ.get("ROUNDS_DIR", "rounds")).resolve()
+        self.logs = Path(os.environ.get("LOG_DIR", "session-logs")).resolve()
+        started = os.environ.get("JOB_STARTED", "")
+        self.started = int(started) if started.isdigit() else int(time.time())
+        self.claude_runs = 0  # Claude Code runs that left a conversation: --continue from the second run on
+        self.installed = {}  # dir -> hash of package.json the installed node_modules belong to
+        self.cancel = threading.Event()
+        self.proc_lock = threading.Lock()
+        self.proc = None
+        # job id -> commit of every version this workspace holds (the head snapshot, then each accepted done round).
+        self.shas = {}
+        # Terminal callbacks (job id, body) the Worker has not answered yet; resent before each next.
+        self.pending = []
+        # Set when the code was rolled back or switched to another version: the next Claude run is told so, because
+        # the conversation it continues may describe edits that are no longer on disk.
+        self.reset_note = ""
+        try:
+            sha = self.git("rev-parse", "HEAD").stdout.strip()
+            if self.head and sha:
+                self.shas[self.head] = sha
+        except (OSError, subprocess.CalledProcessError) as err:
+            log(f"::warning::no git snapshot of the head: {err!r}")
+        for d in (self.work / "uniapp", self.work):
+            if (d / "package.json").exists() and (d / "node_modules").exists():
+                self.installed[str(d)] = file_hash(d / "package.json")
+
+    # -- Worker endpoints
+
+    def api(self, path):
+        return f"{self.origin}{path}"
+
+    def callback(self, job_id, body, tries=4):
+        """Posts one callback. Returns (status, parsed answer)."""
+        status, data = post_json(self.api(f"/api/callback/{job_id}"), body, tries=tries)
+        if status != 200:
+            log(f"::warning::callback for {job_id} answered {status} (body starts: {json.dumps(body, ensure_ascii=False)[:120]})")
+        return status, data
+
+    def finish(self, job_id, body):
+        """A terminal callback (failed / refused). Kept for a later resend when the Worker could not be reached:
+        a round the Worker still sees as generating / building would keep the session busy for hours."""
+        status, _ = self.callback(job_id, body)
+        if transient(status):
+            self.pending.append((job_id, body))
+
+    def flush_pending(self):
+        """Resends undelivered terminal callbacks. Any answer below 500 settles one (a 4xx will not change later)."""
+        left = []
+        for job_id, body in self.pending:
+            status, _ = self.callback(job_id, body, tries=1)
+            if transient(status):
+                left.append((job_id, body))
+            else:
+                log(f"round {job_id}: late {body.get('status')} callback answered {status}")
+        self.pending = left
+
+    def end(self, reason):
+        status, data = post_json(self.api(f"/api/factory/sessions/{self.sid}/end"), {"reason": reason})
+        log(f"end ({reason}): {status} {data}")
+
+    # -- time budget
+
+    def hard_deadline(self):
+        return self.started + HARD_MIN * 60
+
+    def budget(self, wanted):
+        left = self.hard_deadline() - time.time()
+        if left <= 30:
+            raise OutOfTime()
+        return min(wanted, left)
+
+    # -- processes (killable by the alive watcher)
+
+    def run(self, cmd, cwd, timeout, out=None, env=None, append=False):
+        """Runs cmd in its own process group. Output goes to the file `out` (or the job log).
+
+        Returns the exit code (124 on timeout). Raises Cancelled when the round was cancelled meanwhile.
+        """
+        if self.cancel.is_set():
+            raise Cancelled()
+        timeout = self.budget(timeout)
+        fh = open(out, "ab" if append else "wb") if out else None
+        try:
+            proc = subprocess.Popen(cmd, cwd=str(cwd), env=env or child_env(), stdout=fh or None,
+                                    stderr=subprocess.STDOUT if fh else None, start_new_session=True)
+            with self.proc_lock:
+                self.proc = proc
+            deadline = time.time() + timeout
+            while True:
+                try:
+                    rc = proc.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    if self.cancel.is_set() or time.time() > deadline:
+                        self.kill(proc)
+                        rc = 124
+                        break
+        finally:
+            with self.proc_lock:
+                self.proc = None
+            if fh:
+                fh.close()
+        if self.cancel.is_set():
+            raise Cancelled()
+        return rc
+
+    @staticmethod
+    def kill(proc):
+        if proc.poll() is not None:
+            return
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                return
+            try:
+                proc.wait(timeout=5)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+
+    def watch_alive(self, job_id, stop):
+        """Every 5 s: POST alive. On {"cancelled":true} kill the running process group at once."""
+        url = self.api(f"/api/factory/jobs/{job_id}/alive")
+        while not stop.wait(ALIVE_EVERY):
+            status, data = post_json(url, {}, timeout=15, tries=1)
+            if status == 200 and isinstance(data, dict) and data.get("cancelled"):
+                log(f"round {job_id}: cancelled by the user")
+                self.cancel.set()
+                with self.proc_lock:
+                    proc = self.proc
+                if proc:
+                    self.kill(proc)
+                return
+
+    # -- workspace
+
+    def git(self, *args, check=True):
+        # work/.git is writable by AI-written code: never run its hooks or fsmonitor, and never hand it a secret.
+        return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args],
+                              cwd=str(self.work), check=check, capture_output=True, text=True, env=git_env())
+
+    def checkout(self, sha):
+        """Puts the workspace at commit sha. Ignored folders (node_modules, dist...) stay."""
+        self.git("reset", "-q", "--hard", sha)
+        self.git("clean", "-qfd")
+
+    def restore(self):
+        """Back to the head version (its commit). Ignored folders (node_modules, dist...) stay."""
+        try:
+            self.checkout(self.shas.get(self.head) or "HEAD")
+        except subprocess.CalledProcessError as err:
+            log(f"::warning::git restore failed: {err.stderr}")
+        self.remove_private()
+        self.reset_note = ("Note: your previous change request in this conversation was rolled back. The files are back "
+                           "to the last good version, so edits you remember making may no longer exist. Re-read the "
+                           "files you need before editing them.\n\n")
+
+    def remove_private(self):
+        for p in self.work.glob("ref-*"):
+            p.unlink(missing_ok=True)
+        shutil.rmtree(self.work / "requirements", ignore_errors=True)
+
+    def ensure_deps(self, d, cmd):
+        """(Re)installs dependencies when package.json changed since the last install (or nothing is installed)."""
+        if not (d / "package.json").exists():
+            return True
+        h = file_hash(d / "package.json")
+        if self.installed.get(str(d)) == h and (d / "node_modules").exists():
+            return True
+        log(f"installing dependencies in {d.relative_to(self.work.parent)}")
+        rc = self.run(cmd, d, INSTALL_TIMEOUT, env=child_env({"CI": "1"}, ai=True))
+        if rc == 0:
+            self.installed[str(d)] = h
+        return rc == 0
+
+    def ensure_uniapp(self, plats):
+        """A round may add h5/weixin to an app without uni-app: start from the official template, as build-app.yml does."""
+        if not any(p in WEB for p in plats) or (self.work / "uniapp" / "package.json").exists():
+            return
+        for i in range(3):
+            shutil.rmtree(self.work / "uniapp", ignore_errors=True)
+            if self.run(["npx", "--yes", "degit", "dcloudio/uni-preset-vue#vite-ts", "uniapp"], self.work, 300) == 0:
+                return
+            time.sleep(5)
+        raise RuntimeError("could not fetch the uni-app template")
+
+    # -- one round
+
+    def round(self, job):
+        jid = str(job.get("id") or "")
+        if not UUID.match(jid):
+            log(f"::warning::bad job id {jid!r}, skipped")
+            return
+        version = str(job.get("version") or "")
+        plats_csv = str(job.get("platforms") or self.platforms)
+        plats = platforms_of(plats_csv)
+        try:
+            images = str(max(0, min(10, int(job.get("image_count") or 0))))
+        except (TypeError, ValueError):
+            images = "0"
+        parent = str(job.get("parent_id") or "")
+        cb_env = {"CALLBACK_URL": self.api(f"/api/callback/{jid}"), "JOB_ID": jid, "IMAGE_COUNT": images}
+        os.environ.update(cb_env)  # activity.py / fetch-images.sh / callback.sh read these
+        log(f"::group::round {jid} (v{version}, {plats_csv})")
+        rdir = self.logs / jid
+        shutil.rmtree(rdir, ignore_errors=True)
+        rdir.mkdir(parents=True)
+        self.cancel.clear()
+        stop = threading.Event()
+        watcher = threading.Thread(target=self.watch_alive, args=(jid, stop), daemon=True)
+        watcher.start()
+        try:
+            self.callback(jid, {"status": "generating", "run_id": self.run_id})
+            if not SEMVER.match(version):
+                self.finish(jid, {"status": "failed", "message": "版本号不对，这次修改没有开始，请重新发送。"})
+                return
+            if parent and parent != self.head:
+                # Another round of the same parent came first (two quick messages, two tabs): start from the parent
+                # this round was made for, never stack it on the other round's code.
+                sha = self.shas.get(parent)
+                if not sha:
+                    log(f"::warning::round {jid}: parent {parent} is not a version this session holds (head {self.head})")
+                    self.finish(jid, {"status": "failed", "message": "版本已变化，这次修改没有开始，请重新发送。"})
+                    return
+                log(f"round {jid}: switching the workspace from {self.head} to its parent {parent}")
+                self.checkout(sha)
+                self.head = parent
+                self.reset_note = ("Note: the files were switched to an earlier version since your last run in this "
+                                   "conversation, so edits you remember making may not be on disk. Re-read the files "
+                                   "you need before editing them.\n\n")
+            self.do_round(jid, job, version, plats, plats_csv, images, rdir, stop)
+        except Cancelled:
+            self.restore()
+            shutil.rmtree(self.rounds / jid, ignore_errors=True)
+        except OutOfTime:
+            self.restore()
+            shutil.rmtree(self.rounds / jid, ignore_errors=True)
+            self.finish(jid, {"status": "failed", "message": "开发环境到时间了，这次修改没有完成，请重新发送。"})
+            raise
+        except Exception as err:  # noqa: BLE001 - one bad round must never end the session
+            log(f"::warning::round {jid} crashed: {err!r}")
+            self.restore()
+            shutil.rmtree(self.rounds / jid, ignore_errors=True)
+            if not self.cancel.is_set():
+                self.finish(jid, {"status": "failed", "message": "开发环境出错了，这次修改没有完成，原来的版本不受影响。请重新发送。"})
+        finally:
+            stop.set()
+            watcher.join(timeout=20)
+            self.cancel.clear()
+            log("::endgroup::")
+
+    def claude(self, prompt, raw_log, timeout, watch_activity):
+        """One Claude Code run in work/ (stream-json appended to raw_log). --continue from the session's second run."""
+        if self.claude_runs > 0 and self.reset_note:
+            prompt = self.reset_note + prompt
+        self.reset_note = ""
+        cmd = ["claude", "-p", prompt]
+        if self.claude_runs > 0:
+            cmd.append("--continue")
+        if self.model:
+            cmd += ["--model", self.model]
+        cmd += ["--dangerously-skip-permissions", "--max-turns", "300" if watch_activity else "120",
+                "--output-format", "stream-json", "--verbose"]
+        env = child_env({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}, ai=True)
+        stopfile = raw_log.parent / "agent.stop"
+        stopfile.unlink(missing_ok=True)
+        raw_log.touch()
+        start = raw_log.stat().st_size
+        watcher = None
+        if watch_activity:
+            # Live progress for the page (scripts/activity.py); it reads CALLBACK_URL from the environment.
+            watcher = subprocess.Popen([sys.executable, str(SCRIPTS / "activity.py"), "watch", str(raw_log), str(stopfile)],
+                                       env=child_env(), start_new_session=True)
+        try:
+            rc = self.run(cmd, self.work, timeout, out=raw_log, env=env, append=True)
+            if rc != 0:
+                log(f"::warning::claude exited with {rc}; the build decides the outcome")
+        except BaseException:
+            if watcher:
+                self.kill(watcher)  # no late "generating" update after a cancel
+            self.count_run(raw_log, start)
+            raise
+        self.count_run(raw_log, start)
+        if watcher:
+            stopfile.touch()
+            try:
+                watcher.wait(timeout=90)
+            except subprocess.TimeoutExpired:
+                self.kill(watcher)
+
+    def count_run(self, raw_log, start):
+        """A run counts once the agent said something: only then is there a conversation to --continue."""
+        try:
+            with open(raw_log, "rb") as f:
+                f.seek(start)
+                if b'"type":"assistant"' in f.read().replace(b'"type": "assistant"', b'"type":"assistant"'):
+                    self.claude_runs += 1
+        except OSError:
+            pass
+
+    def report_usage(self, jid, raw_log):
+        out = subprocess.run([sys.executable, str(SCRIPTS / "usage.py"), str(raw_log)], capture_output=True, text=True)
+        body = out.stdout.strip()
+        if body:
+            try:
+                self.callback(jid, json.loads(body))
+            except ValueError:
+                pass
+
+    def build(self, plats, out):
+        """Compiles what the preview / check needs. Returns True when every build passed."""
+        ok = True
+        Path(out).write_bytes(b"")
+        if "h5" in plats:
+            d = self.work / "uniapp"
+            if not self.ensure_deps(d, ["npm", "install", "--no-audit", "--no-fund"]):
+                with open(out, "a", encoding="utf-8") as f:
+                    f.write("\nnpm install failed in uniapp/\n")
+                return False
+            shutil.rmtree(d / "dist" / "build" / "h5", ignore_errors=True)
+            rc = self.run(["npm", "run", "build:h5"], d, BUILD_TIMEOUT, out=out, env=child_env({"CI": "1"}, ai=True), append=True)
+            if rc != 0 or not (d / "dist" / "build" / "h5" / "index.html").exists():
+                ok = False
+        if any(p in DESKTOP for p in plats) and (self.work / "package.json").exists():
+            if not self.ensure_deps(self.work, ["pnpm", "install", "--no-frozen-lockfile"]):
+                with open(out, "a", encoding="utf-8") as f:
+                    f.write("\npnpm install failed at the project root\n")
+                return False
+            rc = self.run(["pnpm", "build"], self.work, BUILD_TIMEOUT, out=out, env=child_env({"CI": "1"}, ai=True), append=True)
+            ok = ok and rc == 0
+        return ok
+
+    def pin_version(self, v):
+        """The version the Worker assigned wins (file names and the website rely on it); same as build-app.yml."""
+        def patch(path, fn):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, ValueError):
+                return
+            fn(data)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+        w = self.work
+        patch(w / "app.json", lambda d: d.__setitem__("version", v))
+        patch(w / "src-tauri" / "tauri.conf.json", lambda d: d.__setitem__("version", v))
+        patch(w / "package.json", lambda d: d.__setitem__("version", v))
+        a, b, c = (int(x) for x in v.split("."))
+
+        def mf(d):
+            d["versionName"] = v
+            d["versionCode"] = str(a * 100 + b * 10 + c) if isinstance(d.get("versionCode"), str) else a * 100 + b * 10 + c
+        patch(w / "uniapp" / "src" / "manifest.json", mf)
+
+    def package(self, jid, plats, h5_ok):
+        """Writes rounds/<id>/ with the same file names publish.py uses. Returns (app, slug, version, files, states)."""
+        app_meta = json.load(open(self.work / "app.json", encoding="utf-8"))
+        slug = re.sub(r"[^a-z0-9-]", "", str(app_meta.get("slug", "app")).lower())[:60] or "app"
+        rdir = self.rounds / jid
+        shutil.rmtree(rdir, ignore_errors=True)
+        rdir.mkdir(parents=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            # Source zip: the workspace without private uploads, build output, dependencies or git data
+            # (same content as build-app.yml's "Package source").
+            skip_top = {"CLAUDE.md", "requirements", "node_modules", "dist", ".git"}
+            skip_rel = {"src-tauri/target", "src-tauri/gen", "uniapp/node_modules", "uniapp/dist", "uniapp/unpackage"}
+
+            def ignore(dirpath, names):
+                rel = os.path.relpath(dirpath, self.work).replace(os.sep, "/")
+                out = set()
+                for n in names:
+                    r = n if rel == "." else f"{rel}/{n}"
+                    if rel == "." and (n in skip_top or n.startswith("ref-")):
+                        out.add(n)
+                    elif r in skip_rel or n in ("node_modules", "target", ".DS_Store"):
+                        out.add(n)
+                return out
+            shutil.copytree(self.work, tmp / slug, ignore=ignore, symlinks=True)
+            src_zip = tmp / "source.zip"
+            subprocess.run(["zip", "-qr", str(src_zip), slug, "-x", "*/node_modules/*", "*/target/*", "*/.DS_Store"],
+                           cwd=str(tmp), check=True)
+            app, version = publish.read_meta(src_zip, slug)
+            slug = "".join(c for c in (app.get("slug") or slug).lower() if c.isalnum() or c == "-")[:60] or slug
+            name = f"{slug}-{version}-source.zip"
+            shutil.copy2(src_zip, rdir / name)
+            files = [{"name": name, "kind": "source-zip", "platform": "", "size": (rdir / name).stat().st_size}]
+            publish.OUT = rdir  # extract_icon writes into publish.OUT
+            icon = publish.extract_icon(rdir / name, slug, version)
+            if icon:
+                files.append(icon)
+            states = {}
+            if "h5" in plats:
+                if h5_ok:
+                    # Static site folder + a short how-to, zipped like the web job does: <slug>-h5/ + README.txt.
+                    h5 = tmp / "h5"
+                    shutil.copytree(self.work / "uniapp" / "dist" / "build" / "h5", h5 / f"{slug}-h5")
+                    (h5 / "README.txt").write_text(
+                        "把整个文件夹放到任意网站空间（Nginx、OSS、Pages 等）即可访问。\n"
+                        "本机试用：在这个文件夹里运行  npx serve  再打开提示的网址（不能直接双击 index.html）。\n",
+                        encoding="utf-8")
+                    zname = f"{slug}-{version}-h5.zip"
+                    r = subprocess.run(["zip", "-qr", "-X", str(rdir / zname), ".", "-x", "*/.DS_Store"], cwd=str(h5))
+                    if r.returncode == 0:
+                        files.append({"name": zname, "kind": "h5-zip", "platform": "h5", "size": (rdir / zname).stat().st_size})
+                        states["h5"] = "ok"
+                    else:
+                        states["h5"] = "failed"
+                else:
+                    states["h5"] = "failed"
+        for p in publish.PLATFORM_ORDER:
+            if p in plats and p != "h5":
+                states[p] = "unbuilt"  # installers and the mini-program wait for 打包
+        states = {p: states[p] for p in publish.PLATFORM_ORDER if p in states}
+        return app, slug, version, files, states
+
+    def do_round(self, jid, job, version, plats, plats_csv, images, rdir, stop):
+        raw_log = rdir / "agent.raw.log"  # a fresh log per round: usage is per round
+        self.remove_private()
+        self.ensure_uniapp(plats)
+
+        # REQUEST.md: change request + earlier request + private uploads + target platforms.
+        env = child_env({"REQUEST_B64": str(job.get("prompt_b64") or ""), "VERSION": version, "PLATFORMS": plats_csv})
+        if self.run(["bash", str(SCRIPTS / "revise-request.sh"), str(self.work)], self.work, 300, env=env) != 0:
+            raise RuntimeError("could not write REQUEST.md")
+
+        self.claude(TASK, raw_log, CLAUDE_TIMEOUT, watch_activity=True)
+        if images == "0":
+            log(tail_scrubbed(raw_log))
+        self.report_usage(jid, raw_log)
+
+        if (self.work / "REFUSED.md").exists():
+            msg = (self.work / "REFUSED.md").read_text(encoding="utf-8", errors="replace")[:2000]
+            self.restore()
+            self.finish(jid, {"status": "refused", "message": msg})
+            return
+
+        has_h5 = "h5" in plats
+        self.callback(jid, {"status": "building", "message": "正在编译网站预览" if has_h5 else "正在检查代码"})
+        self.pin_version(version)
+        build_log = rdir / "build.log"
+        ok = self.build(plats, build_log)
+        if not ok:
+            log(tail(build_log, 4000))
+            self.callback(jid, {"status": "building", "message": "编译没有通过，AI 正在修复。"})
+            prompt = ("The build of the project failed. Fix the code so that it builds, without changing the requirements "
+                      "and without removing features. Do not run the build yourself; the factory builds it again after you. "
+                      "Here is the end of the build output:\n\n" + tail(build_log, 6000))
+            self.claude(prompt, raw_log, REPAIR_TIMEOUT, watch_activity=False)
+            self.report_usage(jid, raw_log)
+            if (self.work / "REFUSED.md").exists():
+                (self.work / "REFUSED.md").unlink()
+            self.pin_version(version)
+            ok = self.build(plats, build_log)
+            if not ok:
+                log(tail(build_log, 4000))
+                self.restore()
+                self.finish(jid, {"status": "failed", "message": "AI 改完的代码没有通过编译，原来的版本不受影响。请换一种说法再试一次。"})
+                return
+
+        app, slug, version, files, states = self.package(jid, plats, ok)
+        rounds_dir = self.rounds / jid
+        uploaded = []
+        for f in files:
+            if self.cancel.is_set():
+                raise Cancelled()
+            if upload_file(self.origin, jid, rounds_dir / f["name"]):
+                uploaded.append(f)
+            elif f["kind"] == "source-zip":
+                self.restore()
+                shutil.rmtree(rounds_dir, ignore_errors=True)
+                self.finish(jid, {"status": "failed", "message": "保存源码失败，原来的版本不受影响。请重新发送。"})
+                return
+            elif f["kind"] == "h5-zip":
+                states["h5"] = "failed"
+        files = uploaded
+
+        # From here on the round is done: stop listening for cancel first.
+        stop.set()
+        if self.cancel.is_set():
+            raise Cancelled()
+        failed = [p for p, s in states.items() if s == "failed"]
+        unbuilt = [p for p, s in states.items() if s == "unbuilt"]
+        message = ""
+        if unbuilt:
+            message += "代码已更新，还没打包：" + "、".join(publish.LABELS.get(p, p) for p in unbuilt) + "。"
+        if failed:
+            message += "以下版本没有打包成功：" + "、".join(publish.LABELS.get(p, p) for p in failed) + "。其余文件和源码可以正常下载。"
+        # Snapshot first (private uploads are never committed): a commit that fails is a crashed round, so the head
+        # and the workspace can never disagree.
+        self.remove_private()
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", f"round {jid} v{version}")
+        sha = self.git("rev-parse", "HEAD").stdout.strip()
+        if not sha:
+            raise RuntimeError("no commit after the round")
+
+        # Only a done callback the Worker took moves the head. Retried for about 4 minutes: a lost done would
+        # otherwise leave the round building on the page.
+        status, data = self.callback(jid, {
+            "status": "done", "message": message, "platform_states": states, "app": app,
+            "files": files, "version": version, "rebuild": False, "session": True,
+        }, tries=9)
+        if status == 200 and isinstance(data, dict) and not data.get("ignored"):
+            self.shas[jid] = sha
+            self.head = jid
+            log(f"round {jid}: done, head is now v{version}")
+            return
+        # Not taken: back to the head's code (restore() uses the head's commit, not this one).
+        self.restore()
+        if transient(status):
+            # The Worker may have taken it after all (answer lost): keep the commit and the files, so a later round
+            # made on top of it can still start from it, and so the publish job can publish it if the Worker lists it.
+            self.shas[jid] = sha
+            log(f"::warning::round {jid}: done callback not delivered ({status}); rolled back, will report failed")
+            self.pending.append((jid, {"status": "failed", "message": "开发环境出错了，这次修改没有完成，原来的版本不受影响。请重新发送。"}))
+            return
+        shutil.rmtree(rounds_dir, ignore_errors=True)
+        if isinstance(data, dict) and data.get("ignored"):
+            log(f"round {jid}: done callback ignored (cancelled or deleted meanwhile); rolled back")
+        else:
+            log(f"::warning::round {jid}: done callback refused ({status} {data}); rolled back")
+            self.finish(jid, {"status": "failed", "message": "开发环境出错了，这次修改没有完成，原来的版本不受影响。请重新发送。"})
+
+    # -- main loop
+
+    def loop(self):
+        status, data = post_json(self.api(f"/api/factory/sessions/{self.sid}/ready"), {"run_id": self.run_id})
+        log(f"ready: {status} {data}")
+        if isinstance(data, dict) and data.get("stop"):
+            return "ended"
+        if status != 200:
+            return "ready_failed"
+        failures, refusals = 0, 0
+        while True:
+            if time.time() > self.started + NEW_ROUND_MIN * 60:
+                return "max_age"
+            if self.pending:
+                self.flush_pending()
+            asked = time.time()
+            status, data = post_json(self.api(f"/api/factory/sessions/{self.sid}/next"), {"head": self.head}, timeout=45, tries=1)
+            if status == 200 and isinstance(data, dict):
+                failures = refusals = 0
+                if data.get("stop"):
+                    log(f"stop: {data.get('reason')}")
+                    return str(data.get("reason") or "stop")
+                if isinstance(data.get("job"), dict):
+                    try:
+                        self.round(data["job"])
+                    except OutOfTime:
+                        return "max_age"
+                if time.time() - asked < 2:
+                    time.sleep(2)  # {"wait": true} without a long poll: do not hammer the Worker
+                continue
+            if status and 400 <= status < 500:
+                refusals += 1
+                log(f"::warning::next answered {status} {data}")
+                if refusals >= 3:
+                    return "refused"
+                time.sleep(5)
+                continue
+            # Network error or 5xx: back off, give up after ~10 minutes without the Worker.
+            failures += 1
+            if failures > 20:
+                return "lost"
+            time.sleep(min(30, 2 ** min(failures, 5)))
+
+
+def tail_scrubbed(raw_log):
+    out = subprocess.run([sys.executable, str(SCRIPTS / "scrub-log.py"), str(raw_log)], capture_output=True, text=True)
+    return out.stdout[-2000:]
+
+
+def check_env():
+    bad = []
+    if not UUID.match(os.environ.get("SESSION_ID", "")):
+        bad.append("SESSION_ID")
+    if not re.match(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?$", os.environ.get("ORIGIN", "").rstrip("/")):
+        bad.append("ORIGIN")
+    if not os.environ.get("CALLBACK_SECRET"):
+        bad.append("CALLBACK_SECRET")
+    if bad:
+        log(f"::error::missing or bad: {', '.join(bad)}")
+        return False
+    return True
+
+
+def on_sigterm(*_):
+    raise KeyboardInterrupt()
+
+
+def main():
+    if not check_env():
+        return 1
+    s = Session()
+    # GitHub cancels a run with SIGINT then SIGTERM: leave through finally so the Worker hears "end".
+    signal.signal(signal.SIGTERM, on_sigterm)
+    if len(sys.argv) >= 2 and sys.argv[1] == "end":
+        s.end(sys.argv[2] if len(sys.argv) > 2 else "ended")
+        return 0
+    if not UUID.match(s.head):
+        log("::error::bad HEAD_ID")
+        s.end("setup_failed")
+        return 1
+    reason = "error"
+    try:
+        reason = s.loop()
+    except KeyboardInterrupt:
+        reason = "interrupted"
+    except Exception as err:  # noqa: BLE001
+        log(f"::error::session loop crashed: {err!r}")
+        reason = "error"
+    finally:
+        if s.pending:
+            s.flush_pending()
+        s.end(reason)
+    log(f"session ended: {reason}; rounds kept for publish: {sorted(p.name for p in s.rounds.glob('*') if p.is_dir()) if s.rounds.exists() else []}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
