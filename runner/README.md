@@ -5,7 +5,7 @@
 - 主机：GCP `metal-coil-508211-m0` 项目，`asia-east2-a`（香港）的 `p2a-runner`，e2-standard-4，Ubuntu 24.04 服务器版
 - 两个编译机 `p2a-hk-1`、`p2a-hk-2`（标签 `p2a-gen`），每个任务一个全新容器，跑完即销毁
 - 环境（Node 22、pnpm 10、Rust + clippy、Tauri 依赖、Claude Code、gh、pandoc…）都在镜像 `p2a-runner:latest` 里
-- 编译缓存放在主机 `/srv/p2a/cache`：npm / pnpm / cargo registry 共用，cargo target 每个编译机一份（`target-1`、`target-2`）
+- 编译缓存放在主机 `/srv/p2a/cache`：npm / pnpm / cargo registry 共用，cargo target 两个编译机共用一份（`/srv/p2a/cache/target`；同时编译时 cargo 会短暂排队）
 
 ## 对话不断（AI 记得前几轮）
 
@@ -35,4 +35,4 @@
 - 登录：`gcloud compute ssh p2a-runner --zone asia-east2-a --project metal-coil-508211-m0 --tunnel-through-iap`
 - 更新镜像（新版 runner / Claude Code，至少每月一次，GitHub 会拒绝太旧的 runner）：
   在主机 `/srv/p2a/build` 里 `docker build --build-arg RUNNER_VERSION=<版本> -t p2a-runner:latest .`，然后 `systemctl restart p2a-runner@1 p2a-runner@2`
-- 缓存太大时：`systemctl stop p2a-runner@1 p2a-runner@2 && rm -rf /srv/p2a/cache/target-*/* && systemctl start ...`
+- 缓存太大时：`systemctl stop p2a-runner@1 p2a-runner@2 && rm -rf /srv/p2a/cache/target/* && systemctl start ...`

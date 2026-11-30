@@ -5,6 +5,8 @@ Requires=docker.service
 
 [Service]
 ExecStart=/srv/p2a/run-one.sh %i
+ExecStop=/usr/bin/docker kill p2a-runner-%i
+TimeoutStopSec=30
 Restart=always
 RestartSec=3
 
