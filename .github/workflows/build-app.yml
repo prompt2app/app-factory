@@ -466,6 +466,7 @@ jobs:
         shell: bash
         working-directory: app
         run: |
+          node ../scripts/align-tauri.mjs  # npm @tauri-apps/* must match the Rust crates in Cargo.lock
           pnpm install --no-frozen-lockfile
           # NSIS only: the MSI (WiX) step cannot encode non-ASCII product names such as Chinese
           # (error LGHT0311, code page 1252); NSIS handles Unicode.
@@ -514,6 +515,7 @@ jobs:
         env:
           APPLE_SIGNING_IDENTITY: "-"
         run: |
+          node ../scripts/align-tauri.mjs  # npm @tauri-apps/* must match the Rust crates in Cargo.lock
           pnpm install --no-frozen-lockfile
           pnpm tauri build --target universal-apple-darwin
       - name: Collect installers
@@ -609,6 +611,7 @@ jobs:
       - name: Build APK
         working-directory: app
         run: |
+          node ../scripts/align-tauri.mjs  # npm @tauri-apps/* must match the Rust crates in Cargo.lock
           pnpm install --no-frozen-lockfile
           pnpm tauri android init --ci
           # Retry: transient 429/5xx from Maven repositories fail the whole Gradle run.
