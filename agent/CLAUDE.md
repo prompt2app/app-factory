@@ -244,7 +244,9 @@ the target platforms. Reference images / requirement documents, if any, describe
   request's language. Update `README.md` (and `uniapp/README.md`) where the features or usage changed, and update
   `app.json` `features` / `description` / `permissions` if they changed.
 - If the change request is impossible or unsafe, follow the same refusal rules as for a new app.
-- All verification gates still apply in full.
+- All verification gates still apply in full. A revision is checked on Linux only (the gates); the Windows / Mac /
+  Android installers are packaged later from the source zip you leave behind, so do not add anything that would
+  only break on another OS (keep platform-specific code behind the existing `cfg`/conditional patterns).
 
 ## Finish
 

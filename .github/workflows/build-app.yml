@@ -21,7 +21,10 @@
 # Revise mode (input mode=revise + parent_id + version, sent by POST /api/jobs/:id/revise): a NEW job that changes
 #   an existing app. generate unpacks the parent's source zip (release job-<parent_id>) as the working project and
 #   Claude Code applies the change request (agent/CLAUDE.md "Revising an existing app"); the version is pinned to
-#   `version`. Everything after that (gates, builds, publish to release job-<job_id>) is the normal flow.
+#   `version`. Revise only changes the CODE: the verification gates (scripts/verify-app.sh, the stack's own compile /
+#   type check / tests) run on Linux with the usual repair try, then the source zip is published to release
+#   job-<job_id>. The windows / macos / android jobs do NOT run (publish reports them "unbuilt"; the user packages
+#   them later with 打包 = rebuild mode). The cheap Linux web job still builds H5 / mini-program zips when requested.
 #
 # Every status update goes to the Worker through scripts/callback.sh (HMAC-signed).
 #
@@ -250,7 +253,14 @@ jobs:
 
       - name: Tell the Worker the code is written
         if: steps.refusal.outputs.refused != 'true'
-        run: scripts/callback.sh '{"status":"generating","message":"代码写好了，正在编译并跑测试，确认真的能用。"}'
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$MODE" = "revise" ]; then
+            scripts/callback.sh '{"status":"generating","message":"代码改好了，正在编译检查并跑测试（只检查代码，不打安装包）。"}'
+          else
+            scripts/callback.sh '{"status":"generating","message":"代码写好了，正在编译并跑测试，确认真的能用。"}'
+          fi
 
       - name: Verify every gate (first attempt)
         id: verify1
@@ -370,7 +380,14 @@ jobs:
 
       - name: Report failure
         if: failure() && steps.refusal.outputs.refused != 'true'
-        run: scripts/callback.sh '{"status":"failed","message":"AI 生成的程序没有通过编译和测试，请换一种说法再试一次。"}'
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          if [ "$MODE" = "revise" ]; then
+            scripts/callback.sh '{"status":"failed","message":"AI 改完的代码没有通过编译检查，原来的版本不受影响。请换一种说法再试一次。"}'
+          else
+            scripts/callback.sh '{"status":"failed","message":"AI 生成的程序没有通过编译和测试，请换一种说法再试一次。"}'
+          fi
 
   # Rebuild mode only: the source of an earlier run, taken from its release, becomes the "source" artifact.
   prepare:
@@ -401,7 +418,7 @@ jobs:
 
   windows:
     needs: [generate, prepare]
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && contains(format(',{0},', inputs.platforms), ',windows,') }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && inputs.mode != 'revise' && contains(format(',{0},', inputs.platforms), ',windows,') }}
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -444,7 +461,7 @@ jobs:
 
   macos:
     needs: [generate, prepare]
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && contains(format(',{0},', inputs.platforms), ',macos,') }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && inputs.mode != 'revise' && contains(format(',{0},', inputs.platforms), ',macos,') }}
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -501,7 +518,7 @@ jobs:
 
   android:
     needs: [generate, prepare]
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && contains(format(',{0},', inputs.platforms), ',android,') }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && inputs.mode != 'revise' && contains(format(',{0},', inputs.platforms), ',android,') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:

@@ -12,7 +12,9 @@ Environment:
   GITHUB_REPOSITORY, GH_TOKEN (used by the gh CLI)
   ARTIFACT_DIR (default: artifacts, filled by actions/download-artifact)
   MODE ("rebuild": PLATFORMS lists only the recompiled platforms; the source zip already is in the
-       release and is not uploaded again; the done callback says rebuild=true so the Worker merges)
+       release and is not uploaded again; the done callback says rebuild=true so the Worker merges;
+       "revise": only the code changed, the windows/macos/android jobs did not run on purpose and are
+       reported "unbuilt" (the user packages them later); H5 / mini-program are built as usual)
 """
 import json
 import os
@@ -28,6 +30,7 @@ OUT = Path("dist-release")
 RESULT_VARS = {"windows": "WINDOWS_RESULT", "macos": "MACOS_RESULT", "android": "ANDROID_RESULT", "h5": "WEB_RESULT", "weixin": "WEB_RESULT"}
 LABELS = {"windows": "Windows", "macos": "Mac", "android": "安卓", "h5": "网页版（H5）", "weixin": "微信小程序"}
 PLATFORM_ORDER = ("windows", "macos", "android", "h5", "weixin")
+DESKTOP = ("windows", "macos", "android")  # installers: not built by a revise run
 
 # (artifact folder, file glob, friendly suffix, file kind for the Worker)
 RULES = {
@@ -139,9 +142,13 @@ def main():
     if icon:
         files.append(icon)
 
+    mode = os.environ.get("MODE", "")
     platform_status = {}
     for platform in PLATFORM_ORDER:
         if platform not in requested:
+            continue
+        if mode == "revise" and platform in DESKTOP:
+            platform_status[platform] = "unbuilt"
             continue
         outcome = platform_outcome(platform, os.environ.get(RESULT_VARS[platform], "failure"))
         found = collect(platform, slug, version) if outcome == "ok" else []
@@ -150,7 +157,7 @@ def main():
         platform_status[platform] = outcome
         files.extend(found)
 
-    rebuild = os.environ.get("MODE") == "rebuild"
+    rebuild = mode == "rebuild"
     upload = [f["name"] for f in files if not (rebuild and f["kind"] == "source-zip")]
     try:
         publish_release(job_id, slug, version, upload)
@@ -159,9 +166,12 @@ def main():
         return 1
 
     failed = [p for p, s in platform_status.items() if s == "failed"]
+    unbuilt = [p for p, s in platform_status.items() if s == "unbuilt"]
     message = ""
+    if unbuilt:
+        message += "代码已更新，还没打包：" + "、".join(LABELS.get(p, p) for p in unbuilt) + "。"
     if failed:
-        message = "以下版本没有编译成功：" + "、".join(LABELS.get(p, p) for p in failed) + "。其余文件和源码可以正常下载。"
+        message += "以下版本没有打包成功：" + "、".join(LABELS.get(p, p) for p in failed) + "。其余文件和源码可以正常下载。"
     # Per-platform states travel inside the done callback: the Worker ignores updates after done.
     report({
         "status": "done",
