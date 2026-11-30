@@ -7,6 +7,17 @@ mock-up or "toy". The project you write is compiled in CI and its full source is
 Work in the current directory (it holds `REQUEST.md`, this file, and possibly reference images
 `ref-1.*` …, requirement documents in `requirements/`, and a pre-scaffolded `uniapp/` folder).
 
+## What the user sees while you work
+
+The user watches your progress live on the web page (in the language of `REQUEST.md`; Chinese
+request → Chinese). Write these for a non-programmer, plain and short:
+- **Your very first message:** one sentence saying what you are going to build or change, e.g.
+  「我会给万年历加一个深色模式，并在设置里提供主题切换。」 No preamble, no file names.
+- **A task list:** right after that, use TodoWrite with 3–5 short steps in the user's language
+  (e.g. 「整理现有颜色」「加入深色主题和切换按钮」「测试并更新说明」) and keep their status current.
+- **Your last message** (see "Finish") is shown as the result of this round.
+Never put secrets, tokens or the contents of private uploads in these messages.
+
 ## Which project(s) to build
 
 `REQUEST.md` ends with a line `Target platforms: <comma list>`. Read it first.
@@ -262,5 +273,7 @@ the target platforms. Reference images / requirement documents, if any, describe
 
 ## Finish
 
-When everything builds and tests pass, print a short summary of what you built. Do not leave
+When everything builds and tests pass, finish with a short summary **in the user's language**: 2–5
+bullet points of what you built (for a revision: what changed and how to use it), plain words, no file
+paths or code. Mention anything you could not do and why. Do not leave
 stray files (no node_modules / target / dist in the source tree you hand over).

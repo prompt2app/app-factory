@@ -232,10 +232,14 @@ jobs:
           if [ "$MODE" = "revise" ]; then
             task="Read CLAUDE.md (especially the section 'Revising an existing app') and REQUEST.md. The current directory is an existing, working app: apply the change request with minimal, focused edits, keep every existing feature working, set the new version, and update CHANGELOG.md and README.md. Keep going until every build and test command passes."
           fi
+          # Live progress for the page (intent, the agent's task list, recent steps, closing summary): scripts/activity.py.
+          rm -f ../agent.stop; touch ../agent.raw.log
+          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop & watcher=$!
           claude -p "$task" \
             "${model_args[@]}" \
             --dangerously-skip-permissions --max-turns 300 \
             --output-format stream-json --verbose > ../agent.raw.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
+          touch ../agent.stop; wait "$watcher" || true
           # Only show the log tail when there are no private reference images; always scrub long strings.
           if [ "${IMAGE_COUNT:-0}" = "0" ]; then python3 ../scripts/scrub-log.py ../agent.raw.log | tail -c 2000 || true; fi
 
@@ -291,9 +295,12 @@ jobs:
           } > "$RUNNER_TEMP/repair-prompt.txt"
           cd work
           model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
+          rm -f ../agent.stop
+          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop & watcher=$!
           claude -p "$(cat "$RUNNER_TEMP/repair-prompt.txt")" --continue \
             "${model_args[@]}" --dangerously-skip-permissions --max-turns 120 \
             --output-format stream-json --verbose >> ../agent.raw.log 2>&1 || echo "::warning::repair run exited with an error"
+          touch ../agent.stop; wait "$watcher" || true
 
       - name: Verify every gate (after repair)
         id: verify2
