@@ -224,6 +224,28 @@ If `npm install` reports peer-dependency conflicts, use the template's own pinne
   describe storage/network use of the mini-program), root `README.md` (short overview; point to
   `uniapp/README.md` for the web targets) and `LICENSE` (MIT).
 
+## Revising an existing app (修改已有应用) — only when `REQUEST.md` starts with "# Revise an existing app"
+
+The current directory is not empty: it is the complete source of an app this factory built earlier
+(`app.json`, `README.md`, the Tauri project and/or `uniapp/`). The user wants a change to it. `REQUEST.md` holds the
+**change request** (do this), the earlier request (context only, already implemented), the new version number and
+the target platforms. Reference images / requirement documents, if any, describe the change.
+- **Read the existing code first** (README, app.json, the main source files) and understand how it is structured
+  before editing. Change it in place; do not start over, do not rewrite files you do not need to touch, and keep
+  the existing code style, file layout, names, data formats and storage keys (users' saved data must still load).
+- Implement the change for real, end to end, like any feature (Part A / Part B rules apply). Everything that
+  worked before must keep working; adjust or add tests for what you changed.
+- Keep the identity: same `slug`, `identifier`, app name (unless the request renames it) and icon (unless the
+  request asks for a new one). If the target platforms now include a kind the app did not have (e.g. `h5` for a
+  desktop app, so `uniapp/` is a fresh template), build that project as Part A/B require, consistent with the app.
+- Set the new version everywhere: `src-tauri/tauri.conf.json` `version`, root `package.json` `version`,
+  `app.json` `version`, and for uni-app `versionName` / `versionCode` in `uniapp/src/manifest.json`.
+- Add (or extend) `CHANGELOG.md` at the root: a `## <new version>` entry on top listing the changes in the
+  request's language. Update `README.md` (and `uniapp/README.md`) where the features or usage changed, and update
+  `app.json` `features` / `description` / `permissions` if they changed.
+- If the change request is impossible or unsafe, follow the same refusal rules as for a new app.
+- All verification gates still apply in full.
+
 ## Finish
 
 When everything builds and tests pass, print a short summary of what you built. Do not leave

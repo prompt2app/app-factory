@@ -18,6 +18,11 @@
 #   with the current workflow code. publish uploads the new files to the same release (--clobber) and the
 #   done callback carries only the rebuilt platforms; the Worker merges them with the earlier result.
 #
+# Revise mode (input mode=revise + parent_id + version, sent by POST /api/jobs/:id/revise): a NEW job that changes
+#   an existing app. generate unpacks the parent's source zip (release job-<parent_id>) as the working project and
+#   Claude Code applies the change request (agent/CLAUDE.md "Revising an existing app"); the version is pinned to
+#   `version`. Everything after that (gates, builds, publish to release job-<job_id>) is the normal flow.
+#
 # Every status update goes to the Worker through scripts/callback.sh (HMAC-signed).
 #
 # Secrets:    ANTHROPIC_BASE_URL (gateway URL) + ANTHROPIC_AUTH_TOKEN (bearer token for that gateway),
@@ -40,7 +45,9 @@ on:
       image_count: { description: "number of private uploads (reference images + requirement documents) to fetch from the Worker (0-5)", required: false, type: string, default: "0" }
       callback_url: { description: "Worker callback URL for this job", required: true, type: string }
       model:       { description: "optional: claude-sonnet-5-5 (default) or claude-opus-5-5 (high quality)", required: false, type: string, default: "" }
-      mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>", required: false, type: string, default: "" }
+      mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
+      parent_id:   { description: "revise: job id (uuid) whose release holds the source to start from", required: false, type: string, default: "" }
+      version:     { description: "revise: version to give the app (e.g. 1.1.0)", required: false, type: string, default: "" }
 
 # Least privilege by default; only the publish job may write to the repository.
 permissions:
@@ -106,10 +113,40 @@ jobs:
           REQUEST_B64: ${{ inputs.request_b64 }}
           PLATFORMS: ${{ inputs.platforms }}
           WEB: ${{ steps.plan.outputs.web }}
+          MODE: ${{ inputs.mode }}
+          PARENT_ID: ${{ inputs.parent_id }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p work
+          if [ "$MODE" = "revise" ]; then
+            # Start from the parent's published source: <slug>/... unpacked into work/.
+            printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
+            printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad version"; exit 1; }
+            gh release download "job-$PARENT_ID" --repo "$GITHUB_REPOSITORY" --pattern '*-source.zip' --output "$RUNNER_TEMP/parent.zip"
+            top=$(unzip -Z1 "$RUNNER_TEMP/parent.zip" | awk -F/ 'NR==1{print $1}')
+            printf '%s' "$top" | grep -Eq '^[a-z0-9-]{1,60}$' || { echo "::error::unexpected top folder in the parent source"; exit 1; }
+            unzip -q "$RUNNER_TEMP/parent.zip" -d "$RUNNER_TEMP/parent"
+            cp -R "$RUNNER_TEMP/parent/$top/." work/
+            test -f work/app.json || { echo "::error::app.json missing from the parent source"; exit 1; }
+            old_version=$(python3 -c "import json;print(json.load(open('work/app.json',encoding='utf-8')).get('version') or '')" 2>/dev/null || true)
+            if [ -f work/src-tauri/tauri.conf.json ]; then
+              old_version=$(python3 -c "import json;print(json.load(open('work/src-tauri/tauri.conf.json',encoding='utf-8')).get('version') or '')" 2>/dev/null || echo "$old_version")
+            fi
+            {
+              printf '# Revise an existing app (see CLAUDE.md, section "Revising an existing app")\n\n'
+              printf 'The current directory already holds a complete, working app (version %s). Change it as asked below; the new version is %s.\n\n' "${old_version:-1.0.0}" "$VERSION"
+              printf '## Change request (do this now)\n\n'
+              printf '%s' "$REQUEST_B64" | base64 -d
+              printf '\n\n## Earlier request (already implemented, for context only)\n\n'
+              if [ -f work/REQUEST.md ]; then grep -v '^Target platforms:' work/REQUEST.md | grep -v '^- ref-' | grep -v '^- requirements/' | head -c 6000 || true; fi
+              printf '\n'
+            } > "$RUNNER_TEMP/REQUEST.md"
+            mv "$RUNNER_TEMP/REQUEST.md" work/REQUEST.md
+          else
+            printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
+          fi
           cp agent/CLAUDE.md work/CLAUDE.md
-          printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
           # Private reference images (no-op without any). Downloaded with per-request signatures.
           scripts/fetch-images.sh work
           # Requirement documents (work/requirements/doc-N.*): turned into plain text next to the original,
@@ -152,7 +189,7 @@ jobs:
           fi
           printf '\n\nTarget platforms: %s\n' "$PLATFORMS" >> work/REQUEST.md
           # The uni-app project starts from the official CLI template (retry: GitHub tarball download).
-          if [ "$WEB" = "true" ]; then
+          if [ "$WEB" = "true" ] && [ ! -f work/uniapp/package.json ]; then
             for i in 1 2 3; do
               rm -rf work/uniapp
               if npx --yes degit dcloudio/uni-preset-vue#vite-ts work/uniapp; then break; fi
@@ -180,6 +217,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+          MODE: ${{ inputs.mode }}
         run: |
           # Empty secrets must be unset, not exported as "": the CLI would use them as-is.
           for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
@@ -188,7 +226,11 @@ jobs:
           npm install -g @anthropic-ai/claude-code >/dev/null
           cd work
           model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
-          claude -p "Read CLAUDE.md and REQUEST.md, then build the app exactly as CLAUDE.md requires. Keep going until every build and test command passes." \
+          task="Read CLAUDE.md and REQUEST.md, then build the app exactly as CLAUDE.md requires. Keep going until every build and test command passes."
+          if [ "$MODE" = "revise" ]; then
+            task="Read CLAUDE.md (especially the section 'Revising an existing app') and REQUEST.md. The current directory is an existing, working app: apply the change request with minimal, focused edits, keep every existing feature working, set the new version, and update CHANGELOG.md and README.md. Keep going until every build and test command passes."
+          fi
+          claude -p "$task" \
             "${model_args[@]}" \
             --dangerously-skip-permissions --max-turns 300 \
             --output-format stream-json --verbose > ../agent.raw.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
@@ -270,7 +312,34 @@ jobs:
         if: steps.refusal.outputs.refused != 'true'
         env:
           SLUG: ${{ steps.meta.outputs.slug }}
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ inputs.version }}
         run: |
+          # Revise: the version the Worker assigned wins (file names and the website rely on it).
+          if [ "$MODE" = "revise" ] && [ -n "$VERSION" ]; then
+            python3 - "$VERSION" <<'PYV'
+          import json, re, sys
+          v = sys.argv[1]
+          def patch(path, fn):
+              try:
+                  with open(path, encoding="utf-8") as f:
+                      data = json.load(f)
+              except (OSError, ValueError):
+                  return
+              fn(data)
+              with open(path, "w", encoding="utf-8") as f:
+                  json.dump(data, f, ensure_ascii=False, indent=2)
+                  f.write("\n")
+          patch("work/app.json", lambda d: d.__setitem__("version", v))
+          patch("work/src-tauri/tauri.conf.json", lambda d: d.__setitem__("version", v))
+          patch("work/package.json", lambda d: d.__setitem__("version", v))
+          a, b, c = (int(x) for x in v.split("."))
+          def mf(d):
+              d["versionName"] = v
+              d["versionCode"] = str(a * 100 + b * 10 + c) if isinstance(d.get("versionCode"), str) else a * 100 + b * 10 + c
+          patch("work/uniapp/src/manifest.json", mf)
+          PYV
+          fi
           # The reference images and requirement documents are private: they must never reach the source zip (public release).
           rm -f work/ref-*
           rm -rf work/requirements
