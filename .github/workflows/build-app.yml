@@ -468,6 +468,10 @@ jobs:
       - name: Build universal installer
         shell: bash
         working-directory: app
+        # Ad-hoc sign the whole bundle. Without it only the binary is
+        # linker-signed, and macOS reports a downloaded app as "damaged".
+        env:
+          APPLE_SIGNING_IDENTITY: "-"
         run: |
           pnpm install --no-frozen-lockfile
           pnpm tauri build --target universal-apple-darwin
@@ -477,6 +481,17 @@ jobs:
           mkdir -p out
           find app/src-tauri/target -path '*/bundle/dmg/*.dmg' -exec cp {} out/ \;
           ls -la out
+      - name: Verify app signature inside dmg
+        shell: bash
+        run: |
+          for d in out/*.dmg; do
+            mnt=$(mktemp -d)
+            hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$d" >/dev/null
+            for a in "$mnt"/*.app; do
+              codesign --verify --deep --strict --verbose=2 "$a"
+            done
+            hdiutil detach "$mnt" >/dev/null
+          done
       - name: Report failure
         if: failure()
         shell: bash
