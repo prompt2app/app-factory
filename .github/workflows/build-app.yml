@@ -673,7 +673,25 @@ jobs:
 
       - name: Report failure
         if: failure() && steps.refusal.outputs.refused != 'true'
-        run: scripts/callback.sh '{"status":"failed","message":"AI 在敲敲云里搭建系统没有完成，请换一种说法再试一次。"}'
+        run: |
+          # Say what went wrong: the final check's findings (scripts/verify-nocode.py), else the step that failed.
+          python3 - <<'PY' > "$RUNNER_TEMP/fail.json"
+          import json, os
+          t = os.environ.get("RUNNER_TEMP", "")
+          why = ""
+          try:
+              why = open(os.path.join(t, "nocode-problems.txt"), encoding="utf-8").read().strip()
+          except OSError:
+              pass
+          if why:
+              msg = "AI 搭好后的最后检查没有通过：" + why[:600] + "。这一轮不扣次数，可以直接重新生成；问题一直出现请点「提意见」告诉我们。"
+          elif not os.environ.get("QQY_TOKEN"):
+              msg = "连不上零代码平台（拿不到你的敲敲云账号），请稍后再试。"
+          else:
+              msg = "AI 在敲敲云里搭建时中断了，没有完成。请稍后重新生成；一直失败请点「提意见」告诉我们。"
+          print(json.dumps({"status": "failed", "message": msg}, ensure_ascii=False))
+          PY
+          scripts/callback.sh "$(cat "$RUNNER_TEMP/fail.json")"
 
   # Rebuild mode only: the source of an earlier run, taken from its release, becomes the "source" artifact.
   prepare:
