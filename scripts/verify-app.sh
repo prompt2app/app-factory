@@ -9,11 +9,11 @@
 # which the workflow feeds back to Claude Code for one repair attempt.
 set -uo pipefail
 
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"  # before the cd below: callers use a relative path
 dir="${1:?project dir}"
 log="${2:?log file}"
 platforms=",${PLATFORMS:-windows,macos,android},"
 # Resolve our own folder before leaving the caller's directory: BASH_SOURCE is relative (scripts/verify-app.sh).
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : > "$log"
 cd "$dir" || { echo "no such directory: $dir" > "$log"; exit 1; }
 
