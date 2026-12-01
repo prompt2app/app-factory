@@ -246,7 +246,7 @@ jobs:
           fi
           # Live progress for the page (intent, the agent's task list, recent steps, closing summary): scripts/activity.py.
           rm -f ../agent.stop; touch ../agent.raw.log
-          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop & watcher=$!
+          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop "$PWD" & watcher=$!
           claude -p "$task" \
             "${model_args[@]}" \
             --dangerously-skip-permissions --max-turns 300 \
@@ -316,7 +316,7 @@ jobs:
           cd work
           model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
           rm -f ../agent.stop
-          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop & watcher=$!
+          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop "$PWD" & watcher=$!
           claude -p "$(cat "$RUNNER_TEMP/repair-prompt.txt")" --continue \
             "${model_args[@]}" --dangerously-skip-permissions --max-turns 120 \
             --output-format stream-json --verbose >> ../agent.raw.log 2>&1 || echo "::warning::repair run exited with an error"

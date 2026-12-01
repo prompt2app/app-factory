@@ -516,7 +516,7 @@ class Session:
         watcher = None
         if watch_activity:
             # Live progress for the page (scripts/activity.py); it reads CALLBACK_URL from the environment.
-            watcher = subprocess.Popen([sys.executable, str(SCRIPTS / "activity.py"), "watch", str(raw_log), str(stopfile)],
+            watcher = subprocess.Popen([sys.executable, str(SCRIPTS / "activity.py"), "watch", str(raw_log), str(stopfile), str(self.work)],
                                        env=child_env(), start_new_session=True)
         try:
             rc = self.run(cmd, self.work, timeout, out=raw_log, env=env, append=True)

@@ -11,8 +11,13 @@ Reads the stream-json log Claude Code writes (agent.raw.log) and reports through
             python script writing a file -> edit it, grep -> find, npm run build -> build) so the page can say so.
   summary   the agent's closing message (what it built / changed), sent once at the end
 
+  live code  the files of the workspace (<workdir>, default the current directory) that changed since the last
+            look, whole, to POST <site>/api/factory/jobs/<id>/live (signed like callback.sh) for the page's 代码
+            pane, with the list of every file. Same files as the source zip (no private uploads, dependencies,
+            build output). A new app (MODE is not revise) also sends the files that were there at the start.
+
 Usage:
-  activity.py watch <log> <stopfile>   report every ~8 s while the run lasts; one last report and the
+  activity.py watch <log> <stopfile> [<workdir>]   report every ~8 s while the run lasts; one last report and the
                                        summary when <stopfile> appears
 Never fails the build: every error is printed as a warning and ignored.
 Each step may also carry "x": what it really is, for the page to show under the newest step: the command line of a
@@ -20,12 +25,17 @@ shell step (cd / export prefixes dropped), the lines an edit removes ("- ") and 
 new file. At most 400 characters, things that look like keys masked.
 Only the owner of the job sees this (the Worker serves it on their own job).
 """
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CALLBACK = os.path.join(ROOT, "scripts", "callback.sh")
@@ -224,10 +234,143 @@ def send(body):
         print(f"::warning::activity callback failed: {err}")
 
 
-def watch(log, stop):
+# ---- Live code ----
+
+LIVE_SKIP_TOP = {"CLAUDE.md", "REQUEST.md", "requirements", ".git", "node_modules", "dist"}
+LIVE_SKIP_DIR = {"node_modules", "target", "gen", "dist", "unpackage", ".git", ".vite", ".cache", "__pycache__"}
+LIVE_MAX_TEXT = 300_000
+LIVE_MAX_FILES = 3000
+LIVE_MAX_BODY = 1_500_000
+
+
+class Live:
+    """Snapshots of the workspace: sends what changed since the last snapshot it sent."""
+
+    def __init__(self, workdir):
+        self.dir = workdir
+        url, self.secret = os.environ.get("CALLBACK_URL", ""), os.environ.get("CALLBACK_SECRET", "")
+        m = re.match(r"^(https?://[^/]+)/api/callback/([0-9a-f-]{36})$", url)
+        self.url = f"{m.group(1)}/api/factory/jobs/{m.group(2)}/live" if m and self.secret and workdir else ""
+        self.sent = {}  # path -> (mtime_ns, size, sha1)
+        self.list_key = None
+        self.on = bool(self.url)
+        if self.on and os.environ.get("MODE", "revise") == "revise":
+            self.sent = {p: v for p, v in self.scan().items()}  # the parent's code: the page has it from its zip
+
+    def scan(self):
+        out = {}
+        for root, dirs, files in os.walk(self.dir):
+            relroot = os.path.relpath(root, self.dir).replace(os.sep, "/")
+            top = relroot == "."
+            dirs[:] = sorted(d for d in dirs if d not in LIVE_SKIP_DIR and not (top and (d in LIVE_SKIP_TOP or d.startswith("ref-"))))
+            for n in files:
+                if n == ".DS_Store" or (top and (n in LIVE_SKIP_TOP or n.startswith("ref-"))):
+                    continue
+                full = os.path.join(root, n)
+                try:
+                    st = os.stat(full)
+                except OSError:
+                    continue
+                if not os.path.isfile(full):
+                    continue
+                p = n if top else f"{relroot}/{n}"
+                old = self.sent.get(p)
+                if old and old[0] == st.st_mtime_ns and old[1] == st.st_size:
+                    out[p] = old
+                    continue
+                h = hashlib.sha1()
+                try:
+                    with open(full, "rb") as f:
+                        for chunk in iter(lambda: f.read(1 << 16), b""):
+                            h.update(chunk)
+                except OSError:
+                    continue
+                out[p] = (st.st_mtime_ns, st.st_size, h.hexdigest())
+                if len(out) >= LIVE_MAX_FILES:
+                    return out
+        return out
+
+    def entry(self, p, size):
+        if size > LIVE_MAX_TEXT:
+            return {"p": p, "size": size, "big": True}
+        try:
+            with open(os.path.join(self.dir, p), "rb") as f:
+                data = f.read()
+        except OSError:
+            return None
+        if b"\0" in data[:8000]:
+            return {"p": p, "size": size, "bin": True}
+        try:
+            return {"p": p, "size": size, "t": data.decode("utf-8")}
+        except UnicodeDecodeError:
+            return {"p": p, "size": size, "bin": True}
+
+    def tick(self):
+        if not self.on:
+            return
+        now = self.scan()
+        changed = [p for p, v in now.items() if (self.sent.get(p) or (0, 0, ""))[2] != v[2]]
+        gone = [p for p in self.sent if p not in now]
+        lst = sorted([p, v[1]] for p, v in now.items())
+        key = hashlib.sha1(json.dumps(lst).encode()).hexdigest()
+        if not changed and not gone and key == self.list_key:
+            return
+        files = [{"p": p, "del": True} for p in gone]
+        for p in sorted(changed):
+            e = self.entry(p, now[p][1])
+            if e:
+                files.append(e)
+        batches, cur, size = [], [], 0
+        for f in files:
+            n = len(f.get("t", "")) + 200
+            if cur and size + n > LIVE_MAX_BODY:
+                batches.append(cur)
+                cur, size = [], 0
+            cur.append(f)
+            size += n
+        batches.append(cur)
+        ok = True
+        for i, b in enumerate(batches):
+            body = {"files": b}
+            if i == len(batches) - 1:
+                body["list"] = lst
+            ok = self.post(body) and ok
+        if ok:
+            self.sent, self.list_key = now, key
+
+    def post(self, body):
+        raw = json.dumps(body, ensure_ascii=False)
+        ts, nonce = str(int(time.time())), secrets.token_hex(16)
+        sig = hmac.new(self.secret.encode(), f"{ts}.{nonce}.{raw}".encode(), hashlib.sha256).hexdigest()
+        req = urllib.request.Request(self.url, data=raw.encode(), method="POST", headers={
+            "content-type": "application/json", "X-P2A-Timestamp": ts, "X-P2A-Nonce": nonce,
+            "X-P2A-Signature": f"sha256={sig}"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return 200 <= resp.status < 300
+        except urllib.error.HTTPError as err:
+            if err.code == 404:  # a site without the 代码 pane: stop trying
+                self.on = False
+            print(f"::warning::live code upload failed: HTTP {err.code}")
+        except Exception as err:  # noqa: BLE001 - best effort
+            print(f"::warning::live code upload failed: {err}")
+        return False
+
+
+def watch(log, stop, workdir=None):
     st, last = State(), None
+    try:
+        live = Live(workdir or os.getcwd())
+    except Exception as err:  # noqa: BLE001
+        print(f"::warning::live code off: {err}")
+        live = None
     while True:
         done = os.path.exists(stop)
+        if live:
+            try:
+                live.tick()
+            except Exception as err:  # noqa: BLE001
+                print(f"::warning::live code: {err}")
         st.feed(log)
         body = st.body(final=done)
         key = json.dumps(body, sort_keys=True)
@@ -244,8 +387,8 @@ def watch(log, stop):
 
 if __name__ == "__main__":
     try:
-        if len(sys.argv) == 4 and sys.argv[1] == "watch":
-            watch(sys.argv[2], sys.argv[3])
+        if len(sys.argv) in (4, 5) and sys.argv[1] == "watch":
+            watch(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) == 5 else None)
     except Exception as err:  # noqa: BLE001
         print(f"::warning::activity watcher stopped: {err}")
     sys.exit(0)
