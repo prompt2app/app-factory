@@ -361,7 +361,7 @@ jobs:
 
       - name: Show the verification log on failure
         if: failure() && steps.refusal.outputs.refused != 'true'
-        run: cat "$RUNNER_TEMP/verify2.log" "$RUNNER_TEMP/verify1.log" 2>/dev/null | tail -c 6000 || true
+        run: cat "$RUNNER_TEMP/verify1.log" "$RUNNER_TEMP/verify2.log" 2>/dev/null | tail -c 8000 || true
 
       - name: App metadata
         id: meta

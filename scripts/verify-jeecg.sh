@@ -56,22 +56,34 @@ if [ "${JEECG_RUNTIME:-1}" = "0" ] || ! command -v docker >/dev/null 2>&1; then
 fi
 
 echo "== 3/4 database"
+# Containers of an earlier run of this gate that did not clean up (killed) would hold the ports.
+old=$(docker ps -aq --filter label=p2a-jeecg-gate 2>/dev/null); [ -n "$old" ] && docker rm -f $old >/dev/null 2>&1
 dbp="${JEECG_DB_PORT:-3306}"; rp="${JEECG_REDIS_PORT:-6379}"; ap="${JEECG_APP_PORT:-8080}"
 for port in "$dbp" "$rp" "$ap"; do
   if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then fail "port $port is already in use on this machine (infrastructure, not the app)"; fi
 done
-cid_db=$(docker run -d --rm -e MYSQL_ROOT_PASSWORD=root -e TZ=Asia/Shanghai -p "127.0.0.1:$dbp:3306" mysql:8.0 \
+cid_db=$(docker run -d --rm --label p2a-jeecg-gate -e MYSQL_ROOT_PASSWORD=root -e TZ=Asia/Shanghai -p "127.0.0.1:$dbp:3306" mysql:8.0 \
   --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci --lower_case_table_names=1 --max_allowed_packet=128M) \
   || fail "could not start MySQL (infrastructure, not the app)"
-cid_redis=$(docker run -d --rm -p "127.0.0.1:$rp:6379" redis:7-alpine) || fail "could not start Redis (infrastructure, not the app)"
-for i in $(seq 1 90); do docker exec "$cid_db" mysqladmin ping -uroot -proot --silent >/dev/null 2>&1 && break; sleep 2; done
-sleep 3
-docker exec -i "$cid_db" mysql -uroot -proot < "$tree/jeecg-boot/db/jeecgboot-mysql-5.7.sql" > "$tmp/sql-base.log" 2>&1 \
-  || fail "loading the official JeecgBoot database failed (infrastructure, not the app):" "$tmp/sql-base.log"
+cid_redis=$(docker run -d --rm --label p2a-jeecg-gate -p "127.0.0.1:$rp:6379" redis:7-alpine) || fail "could not start Redis (infrastructure, not the app)"
+# The image first runs a temporary server without networking for its init, then restarts: only a TCP ping means
+# the real server is up.
+db_up=false
+for i in $(seq 1 120); do
+  if docker exec "$cid_db" mysqladmin ping -h127.0.0.1 --protocol=TCP -uroot -proot --silent >/dev/null 2>&1; then db_up=true; break; fi
+  sleep 2
+done
+$db_up || { docker logs "$cid_db" 2>&1 | tail -30 > "$tmp/db.log"; fail "MySQL did not start (infrastructure, not the app):" "$tmp/db.log"; }
+loaded=false
+for i in 1 2 3; do
+  if docker exec -i "$cid_db" mysql -h127.0.0.1 --protocol=TCP -uroot -proot < "$tree/jeecg-boot/db/jeecgboot-mysql-5.7.sql" > "$tmp/sql-base.log" 2>&1; then loaded=true; break; fi
+  sleep 5
+done
+$loaded || fail "loading the official JeecgBoot database failed (infrastructure, not the app):" "$tmp/sql-base.log"
 : > "$tmp/sql.log"
 while IFS= read -r f; do
   echo "-- $f" >> "$tmp/sql.log"
-  { echo 'SET NAMES utf8mb4;'; cat "$f"; } | docker exec -i "$cid_db" mysql -uroot -proot --default-character-set=utf8mb4 jeecg-boot >> "$tmp/sql.log" 2>&1 \
+  { echo 'SET NAMES utf8mb4;'; cat "$f"; } | docker exec -i "$cid_db" mysql -h127.0.0.1 --protocol=TCP -uroot -proot --default-character-set=utf8mb4 jeecg-boot >> "$tmp/sql.log" 2>&1 \
     || { grep -v "Using a password" "$tmp/sql.log" | sed -E "s#$proj/##g" > "$tmp/sql-err.log"; fail "the SQL file ${f#$proj/} fails on a fresh JeecgBoot 3.9.6 database:" "$tmp/sql-err.log"; }
 done < <(find "$proj" -name '*.sql' -not -path '*/node_modules/*' -not -path '*/uniapp/*' -not -path '*/jeecgboot-ref/*' -not -path '*/target/*' \
            | awk -F/ '{print $NF"\t"$0}' | sort | cut -f2)

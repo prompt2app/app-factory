@@ -73,6 +73,8 @@ def parse_values(text, i):
                     q = None; i += 1; continue
                 cur.append(c); i += 1; continue
             if c in "'\"":
+                if not "".join(cur).strip():
+                    cur = []  # the space after a comma is not part of a quoted value
                 q = c; quoted = True; i += 1; continue
             if c == "(":
                 depth += 1; cur.append(c); i += 1; continue
@@ -86,6 +88,8 @@ def parse_values(text, i):
                 if c == ")":
                     break
                 continue
+            if quoted and c.isspace():
+                i += 1; continue  # nor is the space before the next comma
             cur.append(c); i += 1
         rows.append(row)
     return rows, i
