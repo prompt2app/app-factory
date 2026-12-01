@@ -684,7 +684,7 @@ jobs:
           except OSError:
               pass
           if why:
-              msg = "AI 搭好后的最后检查没有通过：" + why[:600] + "。这一轮不扣次数，可以直接重新生成；问题一直出现请点「提意见」告诉我们。"
+              msg = "AI 搭好后的最后检查没有通过：" + why[:600] + "。可以重新生成；问题一直出现请点「提意见」告诉我们。"
           elif not os.environ.get("QQY_TOKEN"):
               msg = "连不上零代码平台（拿不到你的敲敲云账号），请稍后再试。"
           else:
