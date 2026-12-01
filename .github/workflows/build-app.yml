@@ -383,7 +383,7 @@ jobs:
           # The reference images and requirement documents are private: they must never reach the source zip (public release).
           rm -f work/ref-*
           rm -rf work/requirements
-          rm -rf work/node_modules work/dist work/src-tauri/target work/src-tauri/gen work/CLAUDE.md
+          rm -rf work/node_modules work/dist work/src-tauri/target work/src-tauri/gen work/CLAUDE.md work/REQUEST.md
           rm -rf work/uniapp/node_modules work/uniapp/dist work/uniapp/unpackage
           mv work "$SLUG"
           zip -qr source.zip "$SLUG" -x '*/node_modules/*' '*/target/*' '*/.DS_Store'

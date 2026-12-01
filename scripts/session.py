@@ -611,7 +611,7 @@ class Session:
             tmp = Path(tmp)
             # Source zip: the workspace without private uploads, build output, dependencies or git data
             # (same content as build-app.yml's "Package source").
-            skip_top = {"CLAUDE.md", "requirements", "node_modules", "dist", ".git"}
+            skip_top = {"CLAUDE.md", "REQUEST.md", "requirements", "node_modules", "dist", ".git"}
             skip_rel = {"src-tauri/target", "src-tauri/gen", "uniapp/node_modules", "uniapp/dist", "uniapp/unpackage"}
 
             def ignore(dirpath, names):

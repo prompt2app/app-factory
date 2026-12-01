@@ -88,6 +88,26 @@ for layout, structure, style, colors and content. Rules:
 - Do not mention file names of the references in code, commits or the README.
 - They are deleted from the workspace before packaging, so nothing may depend on them.
 
+## Project documentation (every app, new or revised)
+The source zip goes to people who will develop, host and hand over the app. Besides `README.md`, always ship a
+`docs/` folder, written in the request's language (file names stay English), kept true to the code:
+- `docs/ARCHITECTURE.md` — 架构说明: the stack and why; a directory tree of the important folders/files with one
+  line each; the main modules and how data flows between them (a small ASCII or Mermaid diagram is welcome); where
+  and how data is stored (local storage keys / files / database tables with their fields); any backend or network
+  service and its API (method, path, request, response); key design decisions and known limits.
+- `docs/DEVELOPMENT.md` — 开发指南: prerequisites with versions (Node, pnpm/npm, Rust…); install, run in dev mode,
+  test, lint and build commands for every target this project has; project conventions (where to add a page,
+  component, store, API route); how to change the app icon, name and version; common problems and fixes.
+- `docs/DEPLOYMENT.md` — 部署说明: for each target this project has, step by step: build output location; H5 to a
+  static host (Nginx example config, sub-folder, HTTPS); WeChat mini-program upload and review; Windows / macOS /
+  Android installers (signing notes); and **if the project has a backend or database**: environment variables, the
+  database setup (point to the SQL / migration files and how to run them), how to start it in production (e.g.
+  pm2 / systemd / Docker, with a working example), and how the front end is pointed at it.
+- When the app has a backend or a database, its code and schema are part of the source: put the SQL (`CREATE TABLE`
+  …) in a file (e.g. `server/schema.sql` or migrations) — never only described in prose.
+- `README.md` links to these three files. On a revision, update the parts the change affects, and create the
+  files if an older version of the app does not have them yet.
+
 ## Part A — Tauri project (windows / macos / android)
 
 ### Hard requirements
