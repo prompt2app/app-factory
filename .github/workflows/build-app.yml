@@ -570,7 +570,7 @@ jobs:
           SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKM" || SDKM=$(command -v sdkmanager)
           yes | "$SDKM" --sdk_root="$SDK" --licenses >/dev/null || true
-          "$SDKM" --sdk_root="$SDK" --install "ndk;${NDK_VERSION}" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+          "$SDKM" --sdk_root="$SDK" --install "ndk;${NDK_VERSION}" "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" >/dev/null
           {
             echo "ANDROID_HOME=$SDK"
             echo "ANDROID_SDK_ROOT=$SDK"
@@ -610,6 +610,26 @@ jobs:
           }
           GRADLE
           sed -i 's/^          //' ~/.gradle/init.d/mirror.gradle
+      # tauri-android needs every module that depends on it to compile against Android API 36 or later; a third-party
+      # Tauri plugin the AI picked may still say compileSdk 34 (2026-12-01: tauri-plugin-storage-access failed
+      # checkReleaseAarMetadata). Raise any Android library module below 36 to 36; the app module is left as it is.
+      - name: Gradle compileSdk init script
+        run: |
+          cat > ~/.gradle/init.d/compile-sdk.gradle <<'GRADLE'
+          allprojects { p ->
+            p.afterEvaluate {
+              if (!p.plugins.hasPlugin('com.android.library')) return
+              def a = p.extensions.findByName('android')
+              if (a == null) return
+              def cur = a.compileSdk
+              if (cur == null || cur < 36) {
+                println "compileSdk: ${p.path} ${cur} -> 36"
+                a.compileSdk = 36
+              }
+            }
+          }
+          GRADLE
+          sed -i 's/^          //' ~/.gradle/init.d/compile-sdk.gradle
       - name: Build APK
         working-directory: app
         run: |
