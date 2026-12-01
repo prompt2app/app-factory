@@ -15,7 +15,10 @@ Usage:
   activity.py watch <log> <stopfile>   report every ~8 s while the run lasts; one last report and the
                                        summary when <stopfile> appears
 Never fails the build: every error is printed as a warning and ignored.
-Only the owner of the job sees this (the Worker serves it on their own job). File contents are never sent.
+Each step may also carry "x": what it really is, for the page to show under the newest step: the command line of a
+shell step (cd / export prefixes dropped), the lines an edit removes ("- ") and adds ("+ "), or the first lines of a
+new file. At most 400 characters, things that look like keys masked.
+Only the owner of the job sees this (the Worker serves it on their own job).
 """
 import json
 import os
@@ -90,6 +93,43 @@ def describe_shell(cmd):
     return "run", clip(SECRETISH.sub("…", " ".join(w[:4])), 60)
 
 
+X_MAX = 400
+
+
+def xclip(text):
+    t = SECRETISH.sub("…", str(text or "")).strip("\n")
+    return t if len(t) <= X_MAX else t[: X_MAX - 1] + "…"
+
+
+def shell_text(cmd):
+    """The command line without the cd / export set-up in front, heredoc bodies cut to their first lines."""
+    c = str(cmd or "").strip()
+    c = re.sub(r"^(?:\s*(?:cd|export|set|source)\b[^;&\n]*(?:&&|;|\n)\s*)+", "", c)
+    lines = c.splitlines()
+    return "\n".join(lines[:8]) + ("\n…" if len(lines) > 8 else "")
+
+
+def lines_of(text, mark, n):
+    ls = [l for l in str(text or "").splitlines() if l.strip()]
+    out = [mark + l.rstrip() for l in ls[:n]]
+    if len(ls) > n:
+        out.append(f"{mark}… 还有 {len(ls) - n} 行")
+    return out
+
+
+def change_text(name, inp):
+    """Removed and added lines of an edit, or the start of a written file."""
+    if name == "Write":
+        return "\n".join(lines_of(inp.get("content"), "+ ", 8))
+    edits = inp.get("edits") if name == "MultiEdit" else [inp]
+    out = []
+    for e in (edits or [])[:2]:
+        if not isinstance(e, dict):
+            continue
+        out += lines_of(e.get("old_string"), "- ", 3) + lines_of(e.get("new_string"), "+ ", 6)
+    return "\n".join(out)
+
+
 def first_sentence(text):
     t = " ".join(text.split())
     m = re.search(r"^(.{6,160}?(?:[。！？]|[.!?](?=\s|$)))", t)
@@ -137,17 +177,24 @@ class State:
             todos = inp.get("todos") or []
             self.plan = [{"t": clip(t.get("content") or t.get("activeForm"), 80), "s": t.get("status", "pending")} for t in todos[:8] if isinstance(t, dict)]
             return
+        x = ""
         if kind in ("read", "write", "edit"):
             d = rel(inp.get("file_path") or inp.get("notebook_path"))
+            if kind != "read":
+                x = change_text(name, inp)
         elif kind == "run":
             kind, d = describe_shell(inp.get("command"))
+            x = shell_text(inp.get("command"))
         elif kind == "find":
             d = clip(inp.get("pattern") or inp.get("path"), 60)
         else:
             d = name
         self.n += 1
         self.items = (self.items + [{"k": kind, "d": clip(d, 90)}])[-10:]
-        self.add({"k": kind, "d": clip(d, 120)})
+        entry = {"k": kind, "d": clip(d, 120)}
+        if x.strip():
+            entry["x"] = xclip(x)
+        self.add(entry)
 
     def add(self, entry):
         # Bounded: the callback body must stay well under the Worker's 64 KB.
