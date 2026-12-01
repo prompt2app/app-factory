@@ -12,6 +12,8 @@ set -uo pipefail
 dir="${1:?project dir}"
 log="${2:?log file}"
 platforms=",${PLATFORMS:-windows,macos,android},"
+# Resolve our own folder before leaving the caller's directory: BASH_SOURCE is relative (scripts/verify-app.sh).
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : > "$log"
 cd "$dir" || { echo "no such directory: $dir" > "$log"; exit 1; }
 
@@ -23,7 +25,6 @@ case "$platforms" in *,h5,*) want_h5=true ;; esac
 case "$platforms" in *,weixin,*) want_weixin=true ;; esac
 
 missing() { echo "MISSING deliverable: $1" >> "$log"; exit 1; }
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 has_jeecg=false
 for f in jeecg-boot/jeecg-boot-module/jeecg-module-*/pom.xml jeecg-boot/jeecg-module-*/pom.xml server/jeecg-module-*/pom.xml; do
   [ -f "$f" ] && has_jeecg=true
