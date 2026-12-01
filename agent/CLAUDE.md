@@ -88,18 +88,30 @@ for layout, structure, style, colors and content. Rules:
 - Do not mention file names of the references in code, commits or the README.
 - They are deleted from the workspace before packaging, so nothing may depend on them.
 
-## A backend or framework the user names (JeecgBoot, Spring Boot, Node, …)
+## A backend or framework the user names (JeecgBoot, Spring Boot, Python, Go, Node, …)
 The app's front end is the project(s) above (that is what the website previews and packages), except for JeecgBoot
 (below), whose own Vue3 front end is the real one. When the request
 (or a change request) asks for a particular backend, framework or database — e.g. "用 JeecgBoot 做", "后端用 Spring
-Boot", "要 MySQL", "做成前后端分离" — build that backend too, as real source code in `server/`. Never answer that the
+Boot", "后台用 python 实现", "用 Go 写服务端", "要 MySQL", "做成前后端分离" — build that backend too, as real source code in `server/`. Never answer that the
 platform cannot do it, and never just write in the README how it could be done: deliver the code.
+- **The language / framework the user names is binding.** Write the backend in exactly that language, never in
+  another one because the rest of the project (the Tauri / uni-app front end) is TypeScript, because a default
+  elsewhere in this file says Node, or because its tools are not installed here. "Keep the existing code style /
+  patterns" (Revising) is about code you edit, not the language of a backend the user asks for. Only a language
+  the user names (no framework) leaves the framework to you; pick its mainstream one, e.g. Python → FastAPI +
+  SQLAlchemy (+ `websockets` / FastAPI WebSocket for real-time), with `requirements.txt` and `pytest` tests; Go →
+  net/http or Gin; Java → Spring Boot 3. If an earlier version already has a `server/` in another language and the
+  change request names a new one, replace that `server/` with the named language (port every feature it had) and
+  remove the old one, and update docs / docker-compose to match.
+- Before you finish, check: the files in `server/` are in the language the request names, and README / docs say
+  that language. A Node `server/` for a request that says Python (or the other way round) is a failed delivery.
 - The front end talks to the backend through one data module (e.g. `uniapp/src/api/` or the existing store): a
   setting for the server address (and token if the backend needs one). Without a server address it keeps working on
   local data, so the online preview still works. Say this in the README and in `docs/DEPLOYMENT.md`.
 - Write the backend so it compiles and runs with its usual tools, with its schema SQL, configuration example and
   start instructions (see "Project documentation"). You cannot run it here; if its build tool is available
-  (`mvn`, `node`), a quick compile / syntax check is welcome, but never let a failed dependency download stop you.
+  (`mvn`, `node`, `python3 -m py_compile`), a quick compile / syntax check is welcome (not for a revision, see
+  Revising), but never let a failed dependency download stop you, and never switch language because a tool is missing.
 - **JeecgBoot** (JeecgBoot 3.9.6 unless the user names a version): JeecgBoot is a full-stack platform, so the
   system is built **in JeecgBoot, front end and back end**: the real admin UI is JeecgBoot's own Vue3 front end
   (jeecgboot-vue3, Ant Design Vue), never a uni-app page. **First invoke the `jeecgboot` skill (Skill tool) and follow
@@ -144,8 +156,8 @@ Deliver the front end, the backend and the database together:
   changed — plus a little sample data).
 - **`docker-compose.yml`** at the root: `mysql` (runs `db/*.sql` on first start), `server`, and `web` (nginx serving
   the H5 build and proxying `/api` to the server), so `docker compose up -d` starts everything. A `server/Dockerfile`.
-- If the user names another backend or database (Spring Boot, PostgreSQL…), use that instead, as in the section
-  above. If they name **JeecgBoot**, the JeecgBoot rules above replace this section's front end, backend, database
+- If the user names another backend language, framework or database (Python, Spring Boot, Go, PostgreSQL…), use
+  that instead, as in the section above (same depth: auth, roles, CRUD, transactions, tests, Dockerfile). If they name **JeecgBoot**, the JeecgBoot rules above replace this section's front end, backend, database
   and docker-compose: the system is a JeecgBoot module (back end + jeecgboot-vue3 pages + SQL), uni-app only a demo.
 - `docs/` (see "Project documentation") must cover the API list, the tables, the roles, local development with and
   without Docker, and production deployment.
@@ -350,6 +362,8 @@ the target platforms. Reference images / requirement documents, if any, describe
 - **Read the existing code first** (README, app.json, the main source files) and understand how it is structured
   before editing. Change it in place; do not start over, do not rewrite files you do not need to touch, and keep
   the existing code style, file layout, names, data formats and storage keys (users' saved data must still load).
+  This never overrides a language / framework the change request names (e.g. "后台用 python"): a new backend is
+  written in that language even though the existing project is TypeScript (see "A backend or framework the user names").
 - Implement the change for real, end to end, like any feature (Part A / Part B rules apply). Everything that
   worked before must keep working; adjust or add tests for what you changed.
 - Keep the identity: same `slug`, `identifier`, app name (unless the request renames it) and icon (unless the
