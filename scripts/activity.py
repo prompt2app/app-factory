@@ -4,8 +4,11 @@
 Reads the stream-json log Claude Code writes (agent.raw.log) and reports through scripts/callback.sh:
   intent    the first sentence the agent says (what it is going to do)
   plan      the agent's own task list (TodoWrite): [{"t": text, "s": pending|in_progress|completed}]
-  activity  {"n": total steps so far, "items": the last 10 [{"k": kind, "d": detail}]}
-            kinds: read, write, edit, run, find, plan, other; detail is a work-relative path or a command
+  activity  {"n": total steps so far, "items": the last 10 [{"k": kind, "d": detail}],
+             "feed": the last 40 entries in order: what the agent said ({"k": "say", "d": text}) and each step}
+            kinds: read, write, edit, run, find, build, other; detail is a work-relative path, a search pattern or a
+            short command. Shell commands are read for what they do (sed -n / cat -> read the file, sed -i or a
+            python script writing a file -> edit it, grep -> find, npm run build -> build) so the page can say so.
   summary   the agent's closing message (what it built / changed), sent once at the end
 
 Usage:
@@ -39,6 +42,54 @@ def rel(path):
     return p[i + 6:] if i >= 0 else os.path.basename(p) if p.startswith("/") else p
 
 
+SHELL_READ = {"cat", "head", "tail", "wc", "less", "nl", "file", "stat"}
+SHELL_FIND = {"grep", "rg", "ls", "find", "tree", "fd"}
+BUILD_WORDS = re.compile(r"\b(build|test|tsc|vue-tsc|check|lint|vitest|jest|install)\b")
+
+
+def _words(part):
+    try:
+        import shlex
+        return shlex.split(part, posix=True)
+    except ValueError:
+        return part.split()
+
+
+def describe_shell(cmd):
+    """(kind, detail) for a shell command, read for what it does; never the whole command line."""
+    c = str(cmd or "")
+    body = c.split("<<", 1)[0]
+    parts = [p.strip() for p in re.split(r"&&|;|\|\||\n", body) if p.strip()]
+    parts = [p for p in parts if not re.match(r"^(cd|export|set|source|\.)\b", p)] or parts
+    if re.search(r"\bpython3?\b", body) and "<<" in c:
+        written = re.findall(r"""(?:open\(\s*|Path\(\s*|\bf\s*=\s*|\bp\s*=\s*|\bpath\s*=\s*)['"]([^'"]+\.[A-Za-z0-9]{1,6})['"]""", c)
+        if re.search(r"write|\.replace\(|sub\(", c) and written:
+            files = list(dict.fromkeys(rel(w) for w in written))
+            return "edit", "、".join(files[:3]) + (f" 等 {len(files)} 个文件" if len(files) > 3 else "")
+        return "run", "Python 脚本"
+    if not parts:
+        return "run", clip(c, 60)
+    w = _words(parts[0].split("|")[0])
+    if not w:
+        return "run", clip(c, 60)
+    prog = os.path.basename(w[0])
+    args = [a for a in w[1:] if not a.startswith("-")]
+    if prog == "sed":
+        target = rel(args[-1]) if len(args) >= 2 else ""
+        return ("edit" if any(a.startswith("-i") for a in w[1:]) else "read"), target or "文件"
+    if prog in SHELL_READ:
+        return "read", "、".join(rel(a) for a in args[:3]) or prog
+    if prog in ("grep", "rg"):
+        return "find", clip(args[0], 50) if args else prog
+    if prog in SHELL_FIND:
+        return "find", rel(args[0]) if args else "文件列表"
+    if prog in ("npm", "pnpm", "yarn", "npx", "cargo", "node") and BUILD_WORDS.search(parts[0]):
+        return "build", clip(" ".join(w[:4]), 50)
+    if prog == "git":
+        return "run", clip(" ".join(w[:3]), 40)
+    return "run", clip(SECRETISH.sub("…", " ".join(w[:4])), 60)
+
+
 def first_sentence(text):
     t = " ".join(text.split())
     m = re.search(r"^(.{6,160}?(?:[。！？]|[.!?](?=\s|$)))", t)
@@ -48,6 +99,7 @@ def first_sentence(text):
 class State:
     def __init__(self):
         self.items, self.n, self.plan, self.intent, self.last_text, self.result, self.pos = [], 0, [], "", "", "", 0
+        self.log = []
 
     def feed(self, path):
         try:
@@ -75,6 +127,7 @@ class State:
                     self.last_text = c["text"]
                     if not self.intent:
                         self.intent = first_sentence(c["text"])
+                    self.add({"k": "say", "d": clip(SECRETISH.sub("…", c["text"]), 200)})
                 elif c.get("type") == "tool_use":
                     self.tool(c.get("name", ""), c.get("input") or {})
 
@@ -87,16 +140,25 @@ class State:
         if kind in ("read", "write", "edit"):
             d = rel(inp.get("file_path") or inp.get("notebook_path"))
         elif kind == "run":
-            d = SECRETISH.sub("…", clip(inp.get("command"), 90))
+            kind, d = describe_shell(inp.get("command"))
         elif kind == "find":
             d = clip(inp.get("pattern") or inp.get("path"), 60)
         else:
             d = name
         self.n += 1
         self.items = (self.items + [{"k": kind, "d": clip(d, 90)}])[-10:]
+        self.add({"k": kind, "d": clip(d, 120)})
+
+    def add(self, entry):
+        # Bounded: the callback body must stay well under the Worker's 64 KB.
+        self.log = (self.log + [entry])[-40:]
 
     def body(self, final=False):
-        b = {"status": "generating", "activity": {"n": self.n, "items": self.items}}
+        feed = self.log
+        # The closing message becomes the summary; it is not repeated at the end of the feed.
+        if final and feed and feed[-1]["k"] == "say":
+            feed = feed[:-1]
+        b = {"status": "generating", "activity": {"n": self.n, "items": self.items, "feed": feed}}
         if self.intent:
             b["intent"] = self.intent
         if self.plan:
