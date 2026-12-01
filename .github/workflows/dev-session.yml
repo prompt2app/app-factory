@@ -119,6 +119,23 @@ jobs:
           if [ -f work/uniapp/package.json ]; then (cd work/uniapp && retry npm install --no-audit --no-fund); fi
           if [ -f work/package.json ]; then (cd work && retry pnpm install --no-frozen-lockfile); fi
 
+      # A JeecgBoot app: Maven's cache for its gate (scripts/verify-jeecg.sh, run by session.py after each round).
+      - name: JeecgBoot app?
+        id: jeecg
+        run: |
+          j=false
+          for f in work/jeecg-boot/jeecg-boot-module/jeecg-module-*/pom.xml work/jeecg-boot/jeecg-module-*/pom.xml work/server/jeecg-module-*/pom.xml; do
+            [ -f "$f" ] && j=true
+          done
+          echo "jeecg=$j" >> "$GITHUB_OUTPUT"
+      - name: Maven cache (JeecgBoot)
+        if: steps.jeecg.outputs.jeecg == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: m2-jeecg-v3.9.6
+          restore-keys: m2-jeecg-
+
       - name: Snapshot the workspace (git)
         working-directory: work
         env:

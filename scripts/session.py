@@ -554,10 +554,30 @@ class Session:
             except ValueError:
                 pass
 
+    def has_jeecg(self):
+        return any(self.work.glob("jeecg-boot/jeecg-boot-module/jeecg-module-*/pom.xml")) or \
+            any(self.work.glob("jeecg-boot/jeecg-module-*/pom.xml")) or any(self.work.glob("server/jeecg-module-*/pom.xml"))
+
+    def jeecg_ref(self):
+        """The official JeecgBoot source next to the workspace (../jeecgboot-ref) for a JeecgBoot app or request."""
+        req = self.work / "REQUEST.md"
+        wanted = self.has_jeecg() or (req.exists() and "jeecg" in req.read_text(encoding="utf-8", errors="replace").lower())
+        ref = self.work.parent / "jeecgboot-ref"
+        if wanted and not (ref / "jeecg-boot" / "pom.xml").exists():
+            if self.run(["bash", str(SCRIPTS / "jeecg-ref.sh"), str(ref)], self.work.parent, 600) != 0:
+                log("::warning::JeecgBoot reference not available")
+
     def build(self, plats, out):
         """Compiles what the preview / check needs. Returns True when every build passed."""
         ok = True
         Path(out).write_bytes(b"")
+        # A JeecgBoot module: the JeecgBoot gate (merge into the official source, compile, SQL, start, APIs).
+        if self.has_jeecg():
+            self.jeecg_ref()
+            rc = self.run(["bash", str(SCRIPTS / "verify-jeecg.sh"), str(self.work)], self.work, BUILD_TIMEOUT,
+                          out=out, env=child_env({"JEECG_REF": str(self.work.parent / "jeecgboot-ref")}, ai=True), append=True)
+            if rc != 0:
+                ok = False
         if "h5" in plats:
             d = self.work / "uniapp"
             if not self.ensure_deps(d, ["npm", "install", "--no-audit", "--no-fund"]):
@@ -672,6 +692,7 @@ class Session:
         if self.run(["bash", str(SCRIPTS / "revise-request.sh"), str(self.work)], self.work, 300, env=env) != 0:
             raise RuntimeError("could not write REQUEST.md")
 
+        self.jeecg_ref()
         self.claude(TASK, raw_log, CLAUDE_TIMEOUT, watch_activity=True)
         if images == "0":
             log(tail_scrubbed(raw_log))

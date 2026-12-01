@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """完整工程: merge the JeecgBoot module of an app into the official JeecgBoot source tree.
 
-Usage:  jeecg-full.py <source.zip> <jeecgboot dir> <out dir>
-  <source.zip>      the app's source zip (<slug>/… inside)
+Usage:  jeecg-full.py [--strict] <source.zip | project dir> <jeecgboot dir> <out dir>
+  <source.zip>      the app's source zip (<slug>/… inside), or the project directory itself
+  --strict          no repairs (no added jeecg-system-local-api, no menu fix SQL): the factory's check uses this, so
+                    what is tested is what the AI wrote
   <jeecgboot dir>   an unpacked official JeecgBoot release (holds jeecg-boot/ and jeecgboot-vue3/)
   <out dir>         gets <slug>-jeecgboot/ (the merged project) and meta.json {slug, version, modules, views, sql}
 
@@ -34,19 +36,26 @@ def write(p, s):
         f.write(s)
 
 
-def main(src_zip, jb, out):
+def main(src_zip, jb, out, strict=False):
     work = os.path.join(out, "_src")
     shutil.rmtree(work, ignore_errors=True)
-    with zipfile.ZipFile(src_zip) as z:
-        for n in z.namelist():
-            if n.startswith("/") or ".." in n.split("/"):
-                die(f"unsafe path in the source zip: {n}")
-        z.extractall(work)
-    tops = [d for d in os.listdir(work) if os.path.isdir(os.path.join(work, d))]
-    if len(tops) != 1:
-        die("the source zip should hold one top folder")
-    slug = tops[0]
-    app = os.path.join(work, slug)
+    if os.path.isdir(src_zip):
+        app = os.path.abspath(src_zip)
+        try:
+            slug = re.sub(r"[^a-z0-9-]", "", str(json.loads(read(os.path.join(app, "app.json"))).get("slug") or "").lower()) or "app"
+        except (OSError, ValueError):
+            slug = "app"
+    else:
+        with zipfile.ZipFile(src_zip) as z:
+            for n in z.namelist():
+                if n.startswith("/") or ".." in n.split("/"):
+                    die(f"unsafe path in the source zip: {n}")
+            z.extractall(work)
+        tops = [d for d in os.listdir(work) if os.path.isdir(os.path.join(work, d))]
+        if len(tops) != 1:
+            die("the source zip should hold one top folder")
+        slug = tops[0]
+        app = os.path.join(work, slug)
     version = ""
     try:
         version = str(json.loads(read(os.path.join(app, "app.json"))).get("version") or "")
@@ -68,7 +77,7 @@ def main(src_zip, jb, out):
     # Backend modules: every folder named jeecg-module-* with a pom.xml, wherever the app keeps it.
     modules = []
     for dirpath, dirs, files in os.walk(app):
-        dirs[:] = [d for d in dirs if d not in ("node_modules", "target", ".git")]
+        dirs[:] = [d for d in dirs if d not in ("node_modules", "target", ".git", "uniapp", "jeecgboot-ref")]
         name = os.path.basename(dirpath)
         if name.startswith("jeecg-module-") and "pom.xml" in files:
             if name in modules or os.path.exists(os.path.join(mod_parent, name)):
@@ -100,7 +109,7 @@ def main(src_zip, jb, out):
             for f in fs:
                 if f.endswith(".java") and "org.jeecg.common.system.api" in read(os.path.join(dp, f)):
                     uses_api = True
-        if uses_api and "jeecg-system-local-api" not in s:
+        if uses_api and "jeecg-system-local-api" not in s and not strict:
             dep = f"<dependency>\n            <groupId>{group}</groupId>\n            <artifactId>jeecg-system-local-api</artifactId>\n        </dependency>\n        "
             s = re.sub(r"(<dependencies>\s*)", r"\1" + dep, s, count=1) if "<dependencies>" in s else s.replace("</project>", f"    <dependencies>\n        {dep}</dependencies>\n</project>")
         write(p, s)
@@ -159,7 +168,7 @@ def main(src_zip, jb, out):
                     perm_ids.append(t.group(1))
             for u in re.findall(r"'/([A-Za-z0-9_-]+)/[A-Za-z0-9_/-]+'", m.group(1)):
                 firsts[u] = firsts.get(u, 0) + 1
-    if perm_ids:
+    if perm_ids and not strict:
         ids = ",".join("'" + i.replace("'", "") + "'" for i in perm_ids)
         top = "/" + (max(firsts, key=firsts.get) if firsts else slug)
         fix = f"""-- prompt2app：补齐菜单并授权给 admin 角色（在本目录其他脚本之后执行，可重复执行）
@@ -208,6 +217,7 @@ JeecgBoot 的通用说明见根目录 `README.md`，本系统的详细说明见 
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        die("usage: jeecg-full.py <source.zip> <jeecgboot dir> <out dir>")
-    main(*sys.argv[1:])
+    args = [a for a in sys.argv[1:] if a != "--strict"]
+    if len(args) != 3:
+        die("usage: jeecg-full.py [--strict] <source.zip | project dir> <jeecgboot dir> <out dir>")
+    main(*args, strict="--strict" in sys.argv[1:])

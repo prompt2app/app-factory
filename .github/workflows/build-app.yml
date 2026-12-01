@@ -51,7 +51,7 @@ on:
       mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
       parent_id:   { description: "revise: job id (uuid) whose release holds the source to start from", required: false, type: string, default: "" }
       version:     { description: "revise: version to give the app (e.g. 1.1.0)", required: false, type: string, default: "" }
-      app_kind:    { description: "empty = an app; business = 业务系统 (front end + backend + database, see agent/CLAUDE.md)", required: false, type: string, default: "" }
+      app_kind:    { description: "empty = an app; business = 业务系统 (front end + backend + database, see agent/CLAUDE.md); nocode = 零代码 (敲敲云, agent/NOCODE.md)", required: false, type: string, default: "" }
 
 # Least privilege by default; only the publish job may write to the repository.
 permissions:
@@ -73,7 +73,7 @@ env:
 
 jobs:
   generate:
-    if: inputs.mode != 'rebuild'
+    if: inputs.mode != 'rebuild' && inputs.app_kind != 'nocode'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -211,6 +211,26 @@ jobs:
             done
           fi
 
+      # A JeecgBoot system: the official source next to the project for the AI to copy from (agent/skills/jeecgboot)
+      # and for the JeecgBoot gate; Maven's cache for that gate.
+      - name: JeecgBoot reference
+        id: jref
+        run: |
+          jeecg=false
+          if grep -qi 'jeecg' work/REQUEST.md; then jeecg=true; fi
+          for f in work/jeecg-boot/jeecg-boot-module/jeecg-module-*/pom.xml work/jeecg-boot/jeecg-module-*/pom.xml work/server/jeecg-module-*/pom.xml; do
+            [ -f "$f" ] && jeecg=true
+          done
+          if $jeecg; then bash scripts/jeecg-ref.sh jeecgboot-ref || echo "::warning::JeecgBoot reference not available"; fi
+          echo "jeecg=$jeecg" >> "$GITHUB_OUTPUT"
+      - name: Maven cache (JeecgBoot)
+        if: steps.jref.outputs.jeecg == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: m2-jeecg-v3.9.6
+          restore-keys: m2-jeecg-
+
       - name: Resolve model
         id: model
         run: |
@@ -285,13 +305,14 @@ jobs:
             scripts/callback.sh '{"status":"generating","message":"代码写好了，正在编译并跑测试，确认真的能用。"}'
           fi
 
-      # Revise mode skips the gates (and so the repair try): it only changes code; 打包 compiles later.
+      # Revise mode runs only the JeecgBoot gate (when there is a JeecgBoot module): other code is compiled by 打包.
       - name: Verify every gate (first attempt)
         id: verify1
-        if: steps.refusal.outputs.refused != 'true' && inputs.mode != 'revise'
+        if: steps.refusal.outputs.refused != 'true'
         continue-on-error: true
         env:
           PLATFORMS: ${{ inputs.platforms }}
+          ONLY_JEECG: ${{ inputs.mode == 'revise' && '1' || '' }}
         run: scripts/verify-app.sh work "$RUNNER_TEMP/verify1.log"
 
       - name: Claude Code repairs the failing gate (one attempt)
@@ -335,6 +356,7 @@ jobs:
         if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
         env:
           PLATFORMS: ${{ inputs.platforms }}
+          ONLY_JEECG: ${{ inputs.mode == 'revise' && '1' || '' }}
         run: scripts/verify-app.sh work "$RUNNER_TEMP/verify2.log"
 
       - name: Show the verification log on failure
@@ -423,6 +445,234 @@ jobs:
           else
             scripts/callback.sh '{"status":"failed","message":"AI 生成的程序没有通过编译和测试，请换一种说法再试一次。"}'
           fi
+
+  # 零代码模式 (app_kind=nocode, agent/NOCODE.md): Claude Code builds (or changes) the app in the shared 敲敲云 with the
+  # 敲敲云 skills (agent/qqy-skills), using the job owner's own token (scripts/qqy-creds.sh, never an input). No code is
+  # compiled: the "source" is the specs + the rebuild recipe (qqy/replay.sh) + README; publish handles it like any job.
+  nocode:
+    if: inputs.app_kind == 'nocode' && inputs.mode != 'rebuild'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      refused: ${{ steps.refusal.outputs.refused }}
+      slug: ${{ steps.meta.outputs.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker generation started
+        run: scripts/callback.sh "{\"status\":\"generating\",\"run_id\":\"$GITHUB_RUN_ID\"}"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Prepare workspace
+        env:
+          REQUEST_B64: ${{ inputs.request_b64 }}
+          MODE: ${{ inputs.mode }}
+          PARENT_ID: ${{ inputs.parent_id }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work
+          if [ "$MODE" = "revise" ]; then
+            printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
+            printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad version"; exit 1; }
+            scripts/fetch-source.sh "$PARENT_ID" "$RUNNER_TEMP/parent.zip"
+            top=$(unzip -Z1 "$RUNNER_TEMP/parent.zip" | awk -F/ 'NR==1{print $1}')
+            printf '%s' "$top" | grep -Eq '^[a-z0-9-]{1,60}$' || { echo "::error::unexpected top folder in the parent source"; exit 1; }
+            unzip -q "$RUNNER_TEMP/parent.zip" -d "$RUNNER_TEMP/parent"
+            cp -R "$RUNNER_TEMP/parent/$top/." work/
+            {
+              printf '# 修改已有的零代码应用（见 CLAUDE.md）\n\n'
+              printf '工作目录里是这个系统现在的规格（qqy/）、说明和重建脚本；应用已经在敲敲云里（$QQY_APP_ID）。按下面的要求在原应用上修改，版本号是 %s。\n\n' "$VERSION"
+              printf '## 修改要求（现在做）\n\n'
+              printf '%s' "$REQUEST_B64" | base64 -d
+              printf '\n\n## 之前的需求（已经做完，仅供参考）\n\n'
+              if [ -f work/REQUEST.md ]; then head -c 6000 work/REQUEST.md || true; fi
+              printf '\n'
+            } > "$RUNNER_TEMP/REQUEST.md"
+            mv "$RUNNER_TEMP/REQUEST.md" work/REQUEST.md
+          else
+            printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
+          fi
+          # Kept in the source zip as the original request (the next 修改 reads it as context).
+          cp work/REQUEST.md work/REQUEST.orig.md 2>/dev/null || true
+          cp agent/NOCODE.md work/CLAUDE.md
+          mkdir -p work/qqy
+          scripts/fetch-images.sh work
+          if ls work/requirements/doc-* >/dev/null 2>&1 || ls work/ref-* >/dev/null 2>&1; then
+            {
+              printf '\n\n用户上传的材料（主要需求，先逐个读完；docx/pdf/xlsx 旁边有同名 .md/.txt 文本版）：\n'
+              for f in work/requirements/* work/ref-*; do [ -e "$f" ] && printf -- '- %s\n' "${f#work/}"; done
+            } >> work/REQUEST.md
+            for f in work/requirements/doc-*; do
+              case "$f" in
+                *.docx) pandoc -f docx -t gfm --wrap=none "$f" -o "${f%.docx}.md" 2>/dev/null || true ;;
+                *.pdf) pdftotext -layout "$f" "${f%.pdf}.txt" 2>/dev/null || true ;;
+              esac
+            done
+          fi
+
+      - name: 敲敲云 credentials
+        run: scripts/qqy-creds.sh
+
+      - name: Resolve model
+        id: model
+        run: |
+          case "$MODEL_INPUT" in
+            claude-sonnet-5-5|claude-opus-5-5) m="$MODEL_INPUT" ;;
+            "") m="$DEFAULT_MODEL" ;;
+            *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
+          esac
+          echo "model=$m" >> "$GITHUB_OUTPUT"
+
+      - name: Claude Code builds the app in 敲敲云
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          npm install -g @anthropic-ai/claude-code >/dev/null
+          python3 -m pip install --quiet --break-system-packages requests
+          mkdir -p ~/.claude/skills
+          cp -R agent/qqy-skills/jeecg-lowcode-* ~/.claude/skills/
+          export JEECG_LOWCODE_WORKDIR="$PWD/work/qqy"
+          export SKILLS="$HOME/.claude/skills"
+          cd work
+          model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
+          task="Read CLAUDE.md and REQUEST.md, then build the business system in 敲敲云 exactly as CLAUDE.md requires, with the 敲敲云 skills. Keep going until the delivery gate passes and app.json, README.md and qqy/replay.sh are written."
+          if [ "$MODE" = "revise" ]; then
+            task="Read CLAUDE.md and REQUEST.md. The 敲敲云 app \$QQY_APP_ID already exists and qqy/ holds its specs: apply the change request to that app with the 敲敲云 skills, keep everything else, update the specs, qqy/replay.sh, README.md, CHANGELOG.md and app.json (version from REQUEST.md). Keep going until the delivery gate passes."
+          fi
+          rm -f ../agent.stop; touch ../agent.raw.log
+          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop "$PWD" & watcher=$!
+          claude -p "$task" \
+            "${model_args[@]}" \
+            --dangerously-skip-permissions --max-turns 400 \
+            --output-format stream-json --verbose > ../agent.raw.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
+          touch ../agent.stop; wait "$watcher" || true
+
+      - name: Report AI usage
+        if: always()
+        continue-on-error: true
+        run: |
+          body=$(python3 scripts/usage.py agent.raw.log || true)
+          if [ -n "$body" ]; then scripts/callback.sh "$body"; fi
+
+      - name: Refusal check
+        id: refusal
+        run: |
+          if [ -f work/REFUSED.md ]; then echo "refused=true" >> "$GITHUB_OUTPUT"; else echo "refused=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Report refusal
+        if: steps.refusal.outputs.refused == 'true'
+        run: |
+          body=$(python3 -c "import json;print(json.dumps({'status':'refused','message':open('work/REFUSED.md',encoding='utf-8').read()[:2000]},ensure_ascii=False))")
+          scripts/callback.sh "$body"
+
+      - name: Check what the run left behind
+        id: verify1
+        if: steps.refusal.outputs.refused != 'true'
+        continue-on-error: true
+        run: python3 scripts/verify-nocode.py work 2>&1 | tee "$RUNNER_TEMP/verify1.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Claude Code fixes what is missing (one attempt)
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+        run: |
+          scripts/callback.sh '{"status":"generating","message":"检查发现还缺一些东西，AI 正在补齐。"}'
+          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          export JEECG_LOWCODE_WORKDIR="$PWD/work/qqy" SKILLS="$HOME/.claude/skills"
+          { echo "The final check failed. Fix these problems (see CLAUDE.md), without changing the requirements:"; echo; cat "$RUNNER_TEMP/verify1.log"; } > "$RUNNER_TEMP/fix.txt"
+          cd work
+          model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
+          rm -f ../agent.stop
+          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop "$PWD" & watcher=$!
+          claude -p "$(cat "$RUNNER_TEMP/fix.txt")" --continue "${model_args[@]}" --dangerously-skip-permissions --max-turns 120 \
+            --output-format stream-json --verbose >> ../agent.raw.log 2>&1 || echo "::warning::fix run exited with an error"
+          touch ../agent.stop; wait "$watcher" || true
+
+      - name: Report AI usage (with the fix run)
+        if: always() && steps.verify1.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          body=$(python3 scripts/usage.py agent.raw.log || true)
+          if [ -n "$body" ]; then scripts/callback.sh "$body"; fi
+
+      - name: Check again
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        run: python3 scripts/verify-nocode.py work
+
+      - name: App metadata
+        id: meta
+        if: steps.refusal.outputs.refused != 'true'
+        working-directory: work
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re
+          a = json.load(open("app.json", encoding="utf-8"))
+          slug = re.sub(r"[^a-z0-9-]", "", str(a.get("slug", "app")).lower())[:60] or "app"
+          print(f"slug={slug}")
+          PY
+
+      - name: Package source
+        if: steps.refusal.outputs.refused != 'true'
+        env:
+          SLUG: ${{ steps.meta.outputs.slug }}
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 - "${VERSION:-}" "$MODE" <<'PYV'
+          import json, sys
+          v, mode = sys.argv[1], sys.argv[2]
+          p = "work/app.json"
+          d = json.load(open(p, encoding="utf-8"))
+          if mode == "revise" and v:
+              d["version"] = v
+          d.setdefault("version", "1.0.0")
+          d["category"] = "业务系统"
+          json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PYV
+          # Private uploads never reach the source zip; nor the agent's instructions, nor the skills' caches.
+          rm -f work/ref-* work/CLAUDE.md
+          rm -rf work/requirements work/qqy/_cache work/qqy/_jobs work/qqy/_noapp
+          [ -f work/REQUEST.orig.md ] && mv work/REQUEST.orig.md work/REQUEST.md
+          grep -rIl -E 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.' work && { echo "::error::a token was written into the workspace"; exit 1; } || true
+          mv work "$SLUG"
+          zip -qr source.zip "$SLUG" -x '*/.DS_Store' '*/__pycache__/*'
+
+      - uses: actions/upload-artifact@v4
+        if: steps.refusal.outputs.refused != 'true'
+        with:
+          name: source
+          path: source.zip
+          if-no-files-found: error
+
+      - name: Scrub the agent log
+        if: always() && inputs.image_count == '0'
+        run: if [ -f agent.raw.log ]; then python3 scripts/scrub-log.py agent.raw.log agent.log; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.image_count == '0'
+        with:
+          name: agent-log
+          path: agent.log
+          if-no-files-found: ignore
+
+      - name: Report failure
+        if: failure() && steps.refusal.outputs.refused != 'true'
+        run: scripts/callback.sh '{"status":"failed","message":"AI 在敲敲云里搭建系统没有完成，请换一种说法再试一次。"}'
 
   # Rebuild mode only: the source of an earlier run, taken from its release, becomes the "source" artifact.
   prepare:
@@ -865,16 +1115,16 @@ jobs:
 
   publish:
     # early-*: wait for them so they never race publish.py on creating the release.
-    needs: [generate, prepare, windows, macos, android, web, early-windows, early-macos, early-android, early-web]
+    needs: [generate, nocode, prepare, windows, macos, android, web, early-windows, early-macos, early-android, early-web]
     # !cancelled(): a run the user cancelled must not publish or send a misleading done callback.
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || (needs.nocode.result == 'success' && needs.nocode.outputs.refused != 'true') || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.nocode.outputs.slug || needs.prepare.outputs.slug }}
       PLATFORMS: ${{ inputs.platforms }}
       MODE: ${{ inputs.mode }}
       WINDOWS_RESULT: ${{ needs.windows.result }}

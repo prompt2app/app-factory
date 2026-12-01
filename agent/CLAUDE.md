@@ -102,35 +102,18 @@ platform cannot do it, and never just write in the README how it could be done: 
   (`mvn`, `node`), a quick compile / syntax check is welcome, but never let a failed dependency download stop you.
 - **JeecgBoot** (JeecgBoot 3.9.6 unless the user names a version): JeecgBoot is a full-stack platform, so the
   system is built **in JeecgBoot, front end and back end**: the real admin UI is JeecgBoot's own Vue3 front end
-  (jeecgboot-vue3, Ant Design Vue), never a uni-app page. Deliver a module the user copies into their JeecgBoot
-  project, laid out like JeecgBoot's own source tree:
-  - **Back end** `jeecg-boot/jeecg-boot-module/jeecg-module-<slug>/` — the same place as JeecgBoot's own
-    `jeecg-module-demo` — with `pom.xml` exactly like that demo module's: parent `<groupId>org.jeecgframework.boot3</groupId>
-    <artifactId>jeecg-boot-module</artifactId><version>3.9.6</version>`, depends on `org.jeecgframework.boot3:jeecg-boot-base-core`
-    (no version), plus `org.jeecgframework.boot3:jeecg-system-local-api` (no version) when the code uses
-    `ISysBaseAPI` / `org.jeecg.common.system.api` (current user, dictionaries…). Package `org.jeecg.modules.<slug>` with `entity/`, `mapper/` (+ `mapper/xml/`),
-    `service/` + `service/impl/`, `controller/`, following JeecgBoot's own code-generator style: entities with
-    `@TableName`, `@TableId(type = IdType.ASSIGN_ID)` string ids, the standard columns `create_by`, `create_time`,
-    `update_by`, `update_time`, `sys_org_code`, `@Excel` and `@Dict` where useful; `Mapper extends BaseMapper`;
-    `I<Name>Service extends IService` / `ServiceImpl`; controllers `extends JeecgController<Entity, IService>` under
-    `@RequestMapping("/<slug>/<entity>")` with `list` (QueryGenerator + Page), `add`, `edit`, `delete`,
-    `deleteBatch`, `queryById`, `exportXls`, `importExcel`, returning `Result<T>`, with `@AutoLog` and
-    `@Operation` / `@Tag` (springdoc), `@RequiresPermissions` on writes. Business rules (审批, 库存扣减, 预警…) in
-    services, in transactions, with their own endpoints (e.g. `/submit`, `/approve`, `/reject`) and permissions.
-  - **Front end** `jeecgboot-vue3/src/views/<slug>/`: for every entity the code-generator set — `<Name>List.vue`
-    (`BasicTable` + `useListPage`, search form, toolbar with 新增 / 导出 / 导入 / 批量删除 guarded by `v-auth`
-    permission codes, row actions `TableAction`), `<Name>.data.ts` (`columns: BasicColumn[]`, `searchFormSchema` and
-    `formSchema: FormSchema[]`, dictionaries via `dictCode`), `<Name>.api.ts` (`defHttp` calls to the controller's
-    paths, `getExportUrl` / `getImportUrl`), `components/<Name>Modal.vue` (`BasicModal` + `BasicForm`). Master-detail
-    entities use JeecgBoot's 一对多 style (`JVxeTable` sub-table). Pages for the business flow too (审批 buttons,
-    统计 / 报表 pages with JeecgBoot's chart components), and a dashboard page if the request has one.
-  - `jeecg-boot/sql/<slug>.sql`: `CREATE TABLE` for every entity (utf8mb4, comments in the user's language), the
-    `sys_dict` / `sys_dict_item` rows the pages use, and the `sys_permission` rows: a top menu (`menu_type` 0,
-    `parent_id` NULL, **`url` `/<slug>`** — a top menu without a url breaks JeecgBoot's whole menu —, `component`
-    `layouts/default/index`, `redirect` its first page), one menu per page (`menu_type` 1) whose `component` is the
-    view path without `.vue` and `url` its route, plus every button permission code (`menu_type` 2) the pages and
-    controllers use, and `sys_role_permission` rows granting all of them to the admin role
-    (`SELECT id FROM sys_role WHERE role_code = 'admin'`), so admin sees the menu right after running the SQL.
+  (jeecgboot-vue3, Ant Design Vue), never a uni-app page. **First invoke the `jeecgboot` skill (Skill tool) and follow
+  it exactly** — it has the file layout, the pom, the backend / vue3 / menu SQL templates taken from the official
+  source, and the rules the factory checks. When `../jeecgboot-ref/` exists it is the official JeecgBoot 3.9.6
+  source: copy from it, never write JeecgBoot code from memory. In short, the project holds:
+  - `jeecg-boot/jeecg-boot-module/jeecg-module-<slug>/` — the backend module (entities, mappers, services,
+    controllers, business endpoints in transactions);
+  - `jeecgboot-vue3/src/views/<slug>/` — the Vue3 pages (list, data, api, modal for every entity; business pages);
+  - `jeecg-boot/sql/01_<slug>_schema.sql`, `02_<slug>_dict.sql`, `03_<slug>_menu.sql` — tables, dictionaries, menus
+    with button permissions, all granted to the admin role.
+  - **The factory checks it for real** (new apps and revisions alike): it merges the module into the official
+    JeecgBoot 3.9.6 source, compiles it, runs the SQL on a fresh JeecgBoot database, starts the backend, logs in as
+    admin and calls every `/list` API, and checks menus ↔ pages ↔ permission codes. A failure comes back to you to fix.
   - **Online demo only:** the website preview cannot run JeecgBoot, so also keep a small uni-app H5 project
     (`uniapp/`, Part B) that shows the same menus, lists and forms on built-in sample data — a banner on every page
     says it is a 演示版 and that the real system is the JeecgBoot module. Keep it light; the JeecgBoot code is the
@@ -138,11 +121,8 @@ platform cannot do it, and never just write in the README how it could be done: 
   - `README.md` starts with a short notice: this is module-level code (the system's backend module, Vue3 pages and
     SQL), not the whole JeecgBoot framework; it goes into the user's own JeecgBoot 3.9 project (download from
     https://github.com/jeecgboot/JeecgBoot if they have none), with the steps in `docs/DEPLOYMENT.md`.
-  - `docs/DEPLOYMENT.md`: copy `jeecg-module-<slug>` into `jeecg-boot/jeecg-boot-module/`, add
-    `<module>jeecg-module-<slug></module>` to `jeecg-boot-module/pom.xml` and the dependency
-    `org.jeecgframework.boot3:jeecg-module-<slug>:${jeecgboot.version}` to `jeecg-module-system/jeecg-system-start/pom.xml`; copy `views/<slug>` into `jeecgboot-vue3/src/views/`; run the SQL;
-    restart; assign the menus to roles. `docs/DEVELOPMENT.md` explains how to add a field (entity, SQL, data.ts).
-  - Revising an existing app whose module sits in `server/jeecg-module-*`: keep that layout, but add the
+  - Revising an existing app whose module sits in `server/jeecg-module-*`: keep that layout and its SQL file names,
+    but bring it up to the skill's rules (pom coordinates, menus, admin grants) and add the
     `jeecgboot-vue3/src/views/<slug>/` pages if they are missing.
 
 ## Business system (业务系统) — when `REQUEST.md` says "App type: business system"
@@ -383,6 +363,8 @@ the target platforms. Reference images / requirement documents, if any, describe
   `CHANGELOG.md`. Either way list the changes in the request's language. Update `README.md` (and `uniapp/README.md`) where the features or usage changed, and update
   `app.json` `features` / `description` / `permissions` if they changed.
 - If the change request is impossible or unsafe, follow the same refusal rules as for a new app.
+- Exception: a JeecgBoot module is checked by the factory on every revision too (see the `jeecgboot` skill), so
+  keep it compiling and its SQL / menus consistent; you still do not run those checks yourself.
 - **Do not compile, build or run tests** for a revision: no `cargo build/check`, `tauri build`, `npm run build`,
   `vue-tsc`, test runners or `scripts/verify-app.sh`, and do not install dependencies. The factory runs no gates
   for a revision either; everything is compiled later when the user packages the app (打包), from the source zip
