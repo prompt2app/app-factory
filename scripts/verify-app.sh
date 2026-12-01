@@ -38,7 +38,9 @@ fi
 if [ "${APP_KIND:-}" = "business" ]; then
   [ -d server ] || missing "server/ (the backend)"
   for f in docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/DEPLOYMENT.md; do [ -f "$f" ] || missing "$f"; done
-  ls db/*.sql server/sql/*.sql server/db/*.sql >/dev/null 2>&1 || missing "the database schema (db/schema.sql)"
+  schema=false
+  for f in db/*.sql server/sql/*.sql server/db/*.sql; do [ -f "$f" ] && schema=true; done
+  $schema || missing "the database schema (db/schema.sql)"
 fi
 
 gates=()
@@ -72,7 +74,7 @@ if [ -f server/package.json ]; then
   )
 fi
 
-for gate in "${gates[@]}"; do
+for gate in ${gates[@]+"${gates[@]}"}; do
   out=$(bash -c "$gate" 2>&1)
   status=$?
   if [ $status -ne 0 ]; then
