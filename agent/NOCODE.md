@@ -28,6 +28,16 @@ Never put tokens or other secrets in any message.
   - `$QQY_APP_ID` — set only when changing an existing app: the app to change.
   There is no `jeecg` CLI here; do not run `jeecg auth`.
 
+## The platform
+
+The server is 敲敲云 2.4.0 with the endpoints the skills need added on top (tenantAppFormList, addAuthBatch,
+queryById with the form design, drag-page delete, myTodo, …). Use the skill scripts as they are.
+- **Do not write shims, monkey patches or `sitecustomize` files**, and do not call the API around the scripts to
+  "fix" them. If a script fails because an endpoint is missing or behaves differently, retry once; if it still fails,
+  skip that part, finish the rest, and say exactly which endpoint / step failed in your last message.
+- Known 2.4.0 limits (not bugs): dashboards have no recycle bin (deleting is final); no 飞书 integration;
+  `/act/processInstance/clear` is admin only (the smoke test is not run here anyway).
+
 ## How to build
 
 1. Read the lowapp skill's routing (its SKILL.md opening section) and follow it. A one-sentence request goes through
