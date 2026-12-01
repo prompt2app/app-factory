@@ -34,7 +34,8 @@ const resolved = (name) => {
 };
 
 const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
-let changed = false;
+// Every @tauri-apps/* package that has a Rust crate in Cargo.lock: [section, name, range, want, mismatched].
+const all = [];
 for (const section of ["dependencies", "devDependencies"]) {
   for (const [name, range] of Object.entries(pkg[section] || {})) {
     if (!name.startsWith("@tauri-apps/")) continue;
@@ -42,15 +43,20 @@ for (const section of ["dependencies", "devDependencies"]) {
     const locked = crate && crates[crate];
     if (!locked) continue;
     const have = resolved(name);
-    if (have && minor(have) === minor(locked)) continue;
     const want = "~" + minor(locked) + ".0";
-    if (range === want && !have) continue;
-    console.log(`align ${name}: ${range} -> ${want} (Rust ${crate} ${locked})`);
-    pkg[section][name] = want;
-    changed = true;
+    const ok = have ? minor(have) === minor(locked) : range === want;
+    all.push({ section, name, range, want, ok, crate, locked });
   }
 }
-if (changed) {
+// Any mismatch means pnpm-lock.yaml is dropped and pnpm resolves again, which would move the packages that matched
+// only through the lockfile to their newest release (2026-12-01: api/cli were fixed, plugin-dialog / plugin-fs then
+// jumped to a minor the Rust side did not have). So once one package needs a change, all of them are pinned.
+if (all.some((p) => !p.ok)) {
+  for (const p of all) {
+    if (p.range === p.want) continue;
+    console.log(`align ${p.name}: ${p.range} -> ${p.want} (Rust ${p.crate} ${p.locked})`);
+    pkg[p.section][p.name] = p.want;
+  }
   fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
   // The lockfile may pin the newer version; let pnpm resolve again from package.json.
   fs.rmSync("pnpm-lock.yaml", { force: true });
