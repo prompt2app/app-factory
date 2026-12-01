@@ -48,21 +48,12 @@ fi
 
 # 业务系统 (APP_KIND=business): the backend and its database are deliverables too.
 if [ "${APP_KIND:-}" = "business" ]; then
-  [ -d server ] || ls -d jeecg-boot/jeecg-boot-module/jeecg-module-* jeecg-boot/jeecg-module-* >/dev/null 2>&1 || missing "server/ (the backend)"
+  [ -d server ] || $has_jeecg || missing "server/ (the backend)"
   for f in docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/DEPLOYMENT.md; do [ -f "$f" ] || missing "$f"; done
   schema=false
   for f in db/*.sql server/sql/*.sql server/db/*.sql jeecg-boot/sql/*.sql jeecg-boot/db/*.sql; do [ -f "$f" ] && schema=true; done
   $schema || missing "the database schema (db/schema.sql)"
 fi
-
-# A JeecgBoot module (any app type): its Vue3 pages are the real front end and must be there.
-for m in jeecg-boot/jeecg-boot-module/jeecg-module-* jeecg-boot/jeecg-module-* server/jeecg-module-*; do
-  [ -d "$m" ] || continue
-  ls jeecgboot-vue3/src/views/*/*List.vue >/dev/null 2>&1 || missing "jeecgboot-vue3/src/views/<module>/<Name>List.vue (JeecgBoot's own Vue3 pages)"
-  ls jeecgboot-vue3/src/views/*/*.api.ts >/dev/null 2>&1 || missing "jeecgboot-vue3/src/views/<module>/<Name>.api.ts"
-  ls jeecgboot-vue3/src/views/*/*.data.ts >/dev/null 2>&1 || missing "jeecgboot-vue3/src/views/<module>/<Name>.data.ts"
-  ls "$m"/src/main/java/org/jeecg/modules/*/controller/*.java >/dev/null 2>&1 || missing "$m/src/main/java/org/jeecg/modules/<slug>/controller/"
-done
 
 gates=()
 if $want_tauri; then

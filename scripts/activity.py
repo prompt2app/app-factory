@@ -343,7 +343,7 @@ class Live:
         ts, nonce = str(int(time.time())), secrets.token_hex(16)
         sig = hmac.new(self.secret.encode(), f"{ts}.{nonce}.{raw}".encode(), hashlib.sha256).hexdigest()
         req = urllib.request.Request(self.url, data=raw.encode(), method="POST", headers={
-            "content-type": "application/json", "X-P2A-Timestamp": ts, "X-P2A-Nonce": nonce,
+            "content-type": "application/json", "user-agent": "prompt2app-factory", "X-P2A-Timestamp": ts, "X-P2A-Nonce": nonce,
             "X-P2A-Signature": f"sha256={sig}"})
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
