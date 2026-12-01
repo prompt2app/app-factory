@@ -125,9 +125,12 @@ platform cannot do it, and never just write in the README how it could be done: 
     entities use JeecgBoot's 一对多 style (`JVxeTable` sub-table). Pages for the business flow too (审批 buttons,
     统计 / 报表 pages with JeecgBoot's chart components), and a dashboard page if the request has one.
   - `jeecg-boot/sql/<slug>.sql`: `CREATE TABLE` for every entity (utf8mb4, comments in the user's language), the
-    `sys_dict` / `sys_dict_item` rows the pages use, and the `sys_permission` rows: a top menu, one menu per page whose
-    `component` is the view path (`<slug>/<Name>List`) and `url` its route, plus every button permission code the
-    pages and controllers use, and `sys_role_permission` rows granting them to the admin role.
+    `sys_dict` / `sys_dict_item` rows the pages use, and the `sys_permission` rows: a top menu (`menu_type` 0,
+    `parent_id` NULL, **`url` `/<slug>`** — a top menu without a url breaks JeecgBoot's whole menu —, `component`
+    `layouts/default/index`, `redirect` its first page), one menu per page (`menu_type` 1) whose `component` is the
+    view path without `.vue` and `url` its route, plus every button permission code (`menu_type` 2) the pages and
+    controllers use, and `sys_role_permission` rows granting all of them to the admin role
+    (`SELECT id FROM sys_role WHERE role_code = 'admin'`), so admin sees the menu right after running the SQL.
   - **Online demo only:** the website preview cannot run JeecgBoot, so also keep a small uni-app H5 project
     (`uniapp/`, Part B) that shows the same menus, lists and forms on built-in sample data — a banner on every page
     says it is a 演示版 and that the real system is the JeecgBoot module. Keep it light; the JeecgBoot code is the

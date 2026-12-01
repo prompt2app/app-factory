@@ -148,6 +148,32 @@ def main(src_zip, jb, out):
                 shutil.copy2(os.path.join(dirpath, f), os.path.join(sql_dir, name))
                 sqls.append(name)
 
+    # Menu fixes the AI's SQL may miss, so the pages show for admin right after the scripts run: a top-level menu
+    # needs a route (url) and the default layout, and every menu row is granted to the admin role.
+    perm_ids, firsts = [], {}
+    for f in sqls:
+        text = read(os.path.join(sql_dir, f))
+        for m in re.finditer(r"INSERT\s+INTO\s+`?sys_permission`?\s*\([^)]*\)\s*VALUES(.*?);\s*$", text, re.S | re.I | re.M):
+            for t in re.finditer(r"\(\s*'([^']{1,64})'", m.group(1)):
+                if t.group(1) not in perm_ids:
+                    perm_ids.append(t.group(1))
+            for u in re.findall(r"'/([A-Za-z0-9_-]+)/[A-Za-z0-9_/-]+'", m.group(1)):
+                firsts[u] = firsts.get(u, 0) + 1
+    if perm_ids:
+        ids = ",".join("'" + i.replace("'", "") + "'" for i in perm_ids)
+        top = "/" + (max(firsts, key=firsts.get) if firsts else slug)
+        fix = f"""-- prompt2app：补齐菜单并授权给 admin 角色（在本目录其他脚本之后执行，可重复执行）
+USE `jeecg-boot`;
+UPDATE sys_permission SET url = '{top}', component = 'layouts/default/index'
+ WHERE id IN ({ids}) AND (parent_id IS NULL OR parent_id = '') AND (url IS NULL OR url = '');
+INSERT INTO sys_role_permission (id, role_id, permission_id)
+SELECT REPLACE(UUID(), '-', ''), r.id, p.id FROM sys_permission p JOIN sys_role r ON r.role_code = 'admin'
+ WHERE p.id IN ({ids})
+   AND NOT EXISTS (SELECT 1 FROM sys_role_permission x WHERE x.role_id = r.id AND x.permission_id = p.id);
+"""
+        write(os.path.join(sql_dir, "zz_admin_menu_fix.sql"), fix)
+        sqls.append("zz_admin_menu_fix.sql")
+
     docs = os.path.join(dest, f"{slug}-docs")
     os.makedirs(docs, exist_ok=True)
     for f in ("README.md", "CHANGELOG.md", "LICENSE"):
@@ -169,7 +195,7 @@ def main(src_zip, jb, out):
 ## 启动步骤
 
 1. 准备 MySQL 5.7+ / 8.0 和 Redis，新建数据库 `jeecg-boot`（utf8mb4）。
-2. 先执行 JeecgBoot 自带的初始化脚本 `jeecg-boot/db/{base_sql[0] if base_sql else "jeecgboot-mysql-5.7.sql"}`，再执行 `jeecg-boot/db/{slug}/` 里本系统的脚本（建表、字典、菜单和权限）。
+2. 先执行 JeecgBoot 自带的初始化脚本 `jeecg-boot/db/{base_sql[0] if base_sql else "jeecgboot-mysql-5.7.sql"}`，再按顺序执行 `jeecg-boot/db/{slug}/` 里本系统的脚本：{" → ".join(f"`{x}`" for x in sqls)}（建表、字典、菜单和权限；最后一个把菜单授权给 admin 角色）。
 3. 后端（JDK 17 + Maven）：按需修改 `jeecg-boot/jeecg-module-system/jeecg-system-start/src/main/resources/application-dev.yml` 里的数据库和 Redis 地址，然后在 `jeecg-boot/` 下执行 `mvn clean install -DskipTests`，运行 `jeecg-system-start` 的 `JeecgSystemApplication`。
 4. 前端（Node 20 + pnpm）：在 `jeecgboot-vue3/` 下执行 `pnpm install`，再执行 `pnpm dev`。
 5. 用 JeecgBoot 默认管理员登录（admin / 123456，上线前务必修改），菜单里就能看到本系统；其他角色要在「角色管理」里授权菜单。
