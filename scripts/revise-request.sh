@@ -24,7 +24,11 @@ fi
 tmp="$(mktemp)"
 {
   printf '# Revise an existing app (see CLAUDE.md, section "Revising an existing app")\n\n'
-  printf 'The current directory already holds a complete, working app (version %s). Change it as asked below; the new version is %s.\n\n' "${old_version:-1.0.0}" "$VERSION"
+  if [ "${old_version:-1.0.0}" = "$VERSION" ]; then
+    printf 'The current directory already holds a complete, working app (version %s). Change it as asked below. The version stays %s: this change is not a new release, so do not change any version number; add the changes to the top `## %s` entry of CHANGELOG.md (create it if missing).\n\n' "$VERSION" "$VERSION" "$VERSION"
+  else
+    printf 'The current directory already holds a complete, working app (version %s). Change it as asked below; the new version is %s.\n\n' "${old_version:-1.0.0}" "$VERSION"
+  fi
   printf '## Change request (do this now)\n\n'
   printf '%s' "${REQUEST_B64:-}" | base64 -d
   printf '\n\n## Earlier request (already implemented, for context only)\n\n'

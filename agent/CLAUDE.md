@@ -257,10 +257,12 @@ the target platforms. Reference images / requirement documents, if any, describe
 - Keep the identity: same `slug`, `identifier`, app name (unless the request renames it) and icon (unless the
   request asks for a new one). If the target platforms now include a kind the app did not have (e.g. `h5` for a
   desktop app, so `uniapp/` is a fresh template), build that project as Part A/B require, consistent with the app.
-- Set the new version everywhere: `src-tauri/tauri.conf.json` `version`, root `package.json` `version`,
-  `app.json` `version`, and for uni-app `versionName` / `versionCode` in `uniapp/src/manifest.json`.
-- Add (or extend) `CHANGELOG.md` at the root: a `## <new version>` entry on top listing the changes in the
-  request's language. Update `README.md` (and `uniapp/README.md`) where the features or usage changed, and update
+- Versions: a version number changes only when the app is released (packaged), so most changes keep it.
+  If `REQUEST.md` says **the version stays**, do not change any version number anywhere, and add the changes to the
+  top `## <version>` entry of `CHANGELOG.md` (create it if missing). If it gives a **new version**, set it
+  everywhere: `src-tauri/tauri.conf.json` `version`, root `package.json` `version`, `app.json` `version`, and for
+  uni-app `versionName` / `versionCode` in `uniapp/src/manifest.json`; and add a `## <new version>` entry on top of
+  `CHANGELOG.md`. Either way list the changes in the request's language. Update `README.md` (and `uniapp/README.md`) where the features or usage changed, and update
   `app.json` `features` / `description` / `permissions` if they changed.
 - If the change request is impossible or unsafe, follow the same refusal rules as for a new app.
 - **Do not compile, build or run tests** for a revision: no `cargo build/check`, `tauri build`, `npm run build`,
