@@ -89,7 +89,8 @@ for layout, structure, style, colors and content. Rules:
 - They are deleted from the workspace before packaging, so nothing may depend on them.
 
 ## A backend or framework the user names (JeecgBoot, Spring Boot, Node, …)
-The app's front end is always the project(s) above (that is what the website previews and packages). When the request
+The app's front end is the project(s) above (that is what the website previews and packages), except for JeecgBoot
+(below), whose own Vue3 front end is the real one. When the request
 (or a change request) asks for a particular backend, framework or database — e.g. "用 JeecgBoot 做", "后端用 Spring
 Boot", "要 MySQL", "做成前后端分离" — build that backend too, as real source code in `server/`. Never answer that the
 platform cannot do it, and never just write in the README how it could be done: deliver the code.
@@ -99,25 +100,40 @@ platform cannot do it, and never just write in the README how it could be done: 
 - Write the backend so it compiles and runs with its usual tools, with its schema SQL, configuration example and
   start instructions (see "Project documentation"). You cannot run it here; if its build tool is available
   (`mvn`, `node`), a quick compile / syntax check is welcome, but never let a failed dependency download stop you.
-- **JeecgBoot** (Java, Spring Boot, MyBatis-Plus; JeecgBoot 3.9 unless the user names a version): deliver a
-  JeecgBoot business module that the user copies into their JeecgBoot project:
-  - `server/jeecg-module-<slug>/` with `pom.xml` (parent `org.jeecgframework.boot:jeecg-boot-parent`, depends on
-    `jeecg-boot-base-core`), package `org.jeecg.modules.<slug>` with `entity/`, `mapper/` (+ `mapper/xml/`),
+- **JeecgBoot** (JeecgBoot 3.9 unless the user names a version): JeecgBoot is a full-stack platform, so the
+  system is built **in JeecgBoot, front end and back end**: the real admin UI is JeecgBoot's own Vue3 front end
+  (jeecgboot-vue3, Ant Design Vue), never a uni-app page. Deliver a module the user copies into their JeecgBoot
+  project, laid out like JeecgBoot's own source tree:
+  - **Back end** `jeecg-boot/jeecg-module-<slug>/` with `pom.xml` (parent `org.jeecgframework.boot:jeecg-boot-parent`,
+    depends on `jeecg-boot-base-core`), package `org.jeecg.modules.<slug>` with `entity/`, `mapper/` (+ `mapper/xml/`),
     `service/` + `service/impl/`, `controller/`, following JeecgBoot's own code-generator style: entities with
     `@TableName`, `@TableId(type = IdType.ASSIGN_ID)` string ids, the standard columns `create_by`, `create_time`,
     `update_by`, `update_time`, `sys_org_code`, `@Excel` and `@Dict` where useful; `Mapper extends BaseMapper`;
     `I<Name>Service extends IService` / `ServiceImpl`; controllers `extends JeecgController<Entity, IService>` under
     `@RequestMapping("/<slug>/<entity>")` with `list` (QueryGenerator + Page), `add`, `edit`, `delete`,
     `deleteBatch`, `queryById`, `exportXls`, `importExcel`, returning `Result<T>`, with `@AutoLog` and
-    `@Operation` / `@Tag` (springdoc), `@RequiresPermissions` on writes.
-  - `server/sql/<slug>.sql`: `CREATE TABLE` for every entity (utf8mb4, comments in the user's language) and the
-    `sys_permission` menu rows (one menu per page plus button permissions) so the pages appear in JeecgBoot's menu.
-  - When the user wants JeecgBoot's admin UI too, add `server/jeecgboot-vue3/` pages (`<Name>List.vue`,
-    `components/<Name>Modal.vue`, `<Name>.api.ts`, `<Name>.data.ts`) in JeecgBoot's Vue3 code-generator style.
-  - The front end calls it with JeecgBoot's conventions: header `X-Access-Token`, responses
-    `{success, message, code, result}`, lists as `result.records` / `result.total`, login via `/sys/login`.
-  - `docs/DEPLOYMENT.md`: add the module to the JeecgBoot `pom.xml` / `jeecg-system-start`, run the SQL, restart,
-    assign the menu to a role, then point the app at the JeecgBoot address.
+    `@Operation` / `@Tag` (springdoc), `@RequiresPermissions` on writes. Business rules (审批, 库存扣减, 预警…) in
+    services, in transactions, with their own endpoints (e.g. `/submit`, `/approve`, `/reject`) and permissions.
+  - **Front end** `jeecgboot-vue3/src/views/<slug>/`: for every entity the code-generator set — `<Name>List.vue`
+    (`BasicTable` + `useListPage`, search form, toolbar with 新增 / 导出 / 导入 / 批量删除 guarded by `v-auth`
+    permission codes, row actions `TableAction`), `<Name>.data.ts` (`columns: BasicColumn[]`, `searchFormSchema` and
+    `formSchema: FormSchema[]`, dictionaries via `dictCode`), `<Name>.api.ts` (`defHttp` calls to the controller's
+    paths, `getExportUrl` / `getImportUrl`), `components/<Name>Modal.vue` (`BasicModal` + `BasicForm`). Master-detail
+    entities use JeecgBoot's 一对多 style (`JVxeTable` sub-table). Pages for the business flow too (审批 buttons,
+    统计 / 报表 pages with JeecgBoot's chart components), and a dashboard page if the request has one.
+  - `jeecg-boot/sql/<slug>.sql`: `CREATE TABLE` for every entity (utf8mb4, comments in the user's language), the
+    `sys_dict` / `sys_dict_item` rows the pages use, and the `sys_permission` rows: a top menu, one menu per page whose
+    `component` is the view path (`<slug>/<Name>List`) and `url` its route, plus every button permission code the
+    pages and controllers use, and `sys_role_permission` rows granting them to the admin role.
+  - **Online demo only:** the website preview cannot run JeecgBoot, so also keep a small uni-app H5 project
+    (`uniapp/`, Part B) that shows the same menus, lists and forms on built-in sample data — a banner on every page
+    says it is a 演示版 and that the real system is the JeecgBoot module. Keep it light; the JeecgBoot code is the
+    product. README and docs say this clearly.
+  - `docs/DEPLOYMENT.md`: copy `jeecg-module-<slug>` into `jeecg-boot/` and add it to the parent `pom.xml` modules
+    and as a dependency of `jeecg-system-start`; copy `views/<slug>` into `jeecgboot-vue3/src/views/`; run the SQL;
+    restart; assign the menus to roles. `docs/DEVELOPMENT.md` explains how to add a field (entity, SQL, data.ts).
+  - Revising an existing app whose module sits in `server/jeecg-module-*`: keep that layout, but add the
+    `jeecgboot-vue3/src/views/<slug>/` pages if they are missing.
 
 ## Business system (业务系统) — when `REQUEST.md` says "App type: business system"
 The user wants a real multi-user business system (进销存, CRM, OA, 工单…), not a page that keeps data in the browser.
@@ -138,8 +154,9 @@ Deliver the front end, the backend and the database together:
   changed — plus a little sample data).
 - **`docker-compose.yml`** at the root: `mysql` (runs `db/*.sql` on first start), `server`, and `web` (nginx serving
   the H5 build and proxying `/api` to the server), so `docker compose up -d` starts everything. A `server/Dockerfile`.
-- If the user names another backend or database (JeecgBoot, Spring Boot, PostgreSQL…), use that instead, as in the
-  section above; for JeecgBoot the schema and menu SQL go in `server/sql/`.
+- If the user names another backend or database (Spring Boot, PostgreSQL…), use that instead, as in the section
+  above. If they name **JeecgBoot**, the JeecgBoot rules above replace this section's front end, backend, database
+  and docker-compose: the system is a JeecgBoot module (back end + jeecgboot-vue3 pages + SQL), uni-app only a demo.
 - `docs/` (see "Project documentation") must cover the API list, the tables, the roles, local development with and
   without Docker, and production deployment.
 
