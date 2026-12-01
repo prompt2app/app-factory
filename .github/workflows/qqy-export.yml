@@ -1,0 +1,183 @@
+# 零代码模式: the deployment package and the database of one version of a 敲敲云 app (agent/NOCODE.md).
+# 敲敲云 2.4.0 has no export of a single app yet, so the app is rebuilt from its recipe on an empty 敲敲云 and that
+# whole database is exported (replace this with 敲敲云's own app export once a release has it):
+#
+#   1. start    fetch the version's source zip (specs + qqy/replay.sh), tell the Worker it started
+#   2. rebuild  official 敲敲云 2.4.0 images on this machine -> qqy/replay.sh as admin in the default 组织 ->
+#               mysqldump + mongodump -> <slug>-<version>-qqy-deploy.zip and <slug>-<version>-qqy-db.zip.
+#               replay.sh was written by an AI, so this job holds no secret and no token that can write anything.
+#   3. publish  both zips to release qqyexport-<id>; POST /api/factory/jobs/<id>/qqy-export (signed) with the result.
+name: qqy-export
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id: { description: "job id (uuid) of the version", required: true, type: string }
+      origin: { description: "Worker origin, e.g. https://prompt2app.dev", required: true, type: string }
+
+run-name: qqy-export ${{ inputs.job_id }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qqy-export-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+env:
+  JOB_ID: ${{ inputs.job_id }}
+  ORIGIN: ${{ inputs.origin }}
+
+jobs:
+  start:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+      CALLBACK_URL: ${{ inputs.origin }}/api/factory/jobs/${{ inputs.job_id }}/qqy-export
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check inputs
+        run: |
+          printf '%s' "$JOB_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad job id"; exit 1; }
+          printf '%s' "$ORIGIN" | grep -Eq '^https?://[A-Za-z0-9.:-]+$' || { echo "::error::bad origin"; exit 1; }
+      - name: Tell the Worker it started
+        run: scripts/callback.sh "{\"status\":\"building\",\"run_id\":\"${{ github.run_id }}\"}"
+      - name: Fetch the source
+        run: scripts/fetch-source.sh "$JOB_ID" "$RUNNER_TEMP/source.zip"
+      - uses: actions/upload-artifact@v4
+        with: { name: source, path: "${{ runner.temp }}/source.zip", retention-days: 1 }
+      - name: Report a failure
+        if: failure()
+        run: scripts/callback.sh '{"status":"failed","message":"取不到这个版本的规格，请稍后重试"}'
+
+  rebuild:
+    needs: start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      deploy: ${{ steps.pack.outputs.deploy }}
+      db: ${{ steps.pack.outputs.db }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: source, path: src }
+      - name: Unpack the source
+        id: src
+        run: |
+          cd src && unzip -q source.zip && rm source.zip
+          top=$(ls -d */ | head -1); top=${top%/}
+          printf '%s' "$top" | grep -Eq '^[a-z0-9-]{1,60}$' || { echo "::error::unexpected top folder"; exit 1; }
+          test -f "$top/qqy/replay.sh" || { echo "::error::这个版本没有重建脚本 qqy/replay.sh"; exit 1; }
+          ver=$(python3 -c "import json;print(json.load(open('$top/app.json',encoding='utf-8')).get('version') or '1.0.0')")
+          printf '%s' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || ver=1.0.0
+          echo "dir=$PWD/$top" >> "$GITHUB_OUTPUT"; echo "slug=$top" >> "$GITHUB_OUTPUT"; echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: Start an empty 敲敲云 2.4.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/qqy" && cp qqy-export/docker-compose.yml "$RUNNER_TEMP/qqy/"
+          cd "$RUNNER_TEMP/qqy"
+          # The official images bring their own initial data (the init folders stay empty here).
+          python3 - <<'PY'
+          import re
+          p = "docker-compose.yml"; s = open(p).read()
+          s = s.replace("      - ./init/mysql:/docker-entrypoint-initdb.d:ro\n", "").replace("      - ./init/mongo:/docker-entrypoint-initdb.d:ro\n", "")
+          s = s.replace('"${QQY_PORT:-80}:80"', '"127.0.0.1:18080:80"')
+          s = re.sub(r"\n  # 手机端 H5.*?networks: \[qiaoqiaoyun\]\n", "\n", s, flags=re.S)
+          s = s.replace("    container_name: qiaoqiaoyun-mysql\n", "    container_name: qiaoqiaoyun-mysql\n    ports: [\"127.0.0.1:13306:3306\"]\n")
+          open(p, "w").write(s)
+          PY
+          t0=$(date +%s)
+          for i in 1 2 3; do docker compose pull -q && break; sleep 10; done
+          echo "images pulled in $(( $(date +%s) - t0 ))s"
+          docker compose up -d
+          for i in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/qiaoqiaoyun/sys/randomImage/1 || true)
+            [ "$code" = 200 ] && { echo "敲敲云 up after $(( $(date +%s) - t0 ))s"; break; }
+            [ "$i" = 90 ] && { docker compose logs --tail 80 qiaoqiaoyun-system; echo "::error::敲敲云 did not start"; exit 1; }
+            sleep 10
+          done
+      - name: Rebuild the app from its recipe
+        env:
+          DIR: ${{ steps.src.outputs.dir }}
+        run: |
+          python3 -m pip install --quiet --break-system-packages requests
+          mkdir -p ~/.claude/skills && cp -R agent/qqy-skills/jeecg-lowcode-* ~/.claude/skills/
+          export SKILLS="$HOME/.claude/skills" QQY_API="http://127.0.0.1:18080/qiaoqiaoyun"
+          export QQY_TOKEN=$(curl -s -X POST "$QQY_API/sys/mLogin" -H 'content-type: application/json' -d '{"username":"admin","password":"123456"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["result"]["token"])')
+          export QQY_TENANT_ID=1000
+          export QQY_TENANT_NAME=$(curl -s "$QQY_API/sys/tenant/getCurrentUserTenant" -H "X-Access-Token: $QQY_TOKEN" | python3 -c 'import sys,json;l=json.load(sys.stdin)["result"]["list"];print([t["name"] for t in l if t["id"]==1000][0])')
+          echo "组织: $QQY_TENANT_NAME"
+          # A fresh working directory: the recipe must not lean on this server's ids from the original build.
+          work="$RUNNER_TEMP/replay"; rm -rf "$work"; cp -R "$DIR/qqy" "$work"
+          python3 - "$work/app.json" <<'PY'
+          import json, sys
+          p = sys.argv[1]
+          try: d = json.load(open(p, encoding="utf-8"))
+          except Exception: d = {}
+          d.update({"app_id": None, "tenant_id": None})
+          json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False)
+          PY
+          export JEECG_LOWCODE_WORKDIR="$work"
+          bash "$work/replay.sh" 2>&1 | tail -n 400
+          test "${PIPESTATUS[0]}" = 0 || { echo "::error::重建脚本执行失败"; exit 1; }
+          n=$(curl -s "$QQY_API/online/lowApp/tenantAppList?tenantId=1000" -H "X-Access-Token: $QQY_TOKEN" -H "X-Tenant-Id: 1000" | python3 -c 'import sys,json;r=json.load(sys.stdin).get("result");print(len(r if isinstance(r,list) else (r or {}).get("records",[])))' || echo 0)
+          echo "apps in the 组织: $n"
+      - name: Export the database
+        run: |
+          cd "$RUNNER_TEMP/qqy"
+          docker compose stop qiaoqiaoyun-system
+          mkdir -p out
+          docker exec qiaoqiaoyun-mysql sh -c 'mysqldump -uroot -proot --databases qiaoqiaoyun --single-transaction --routines --triggers --events --hex-blob --default-character-set=utf8mb4 --set-gtid-purged=OFF 2>/dev/null' > out/qiaoqiaoyun.sql
+          grep -q "CREATE TABLE \`sys_user\`" out/qiaoqiaoyun.sql || { echo "::error::mysqldump failed"; exit 1; }
+          docker exec qiaoqiaoyun-mongo sh -c 'mongodump --quiet --db qiaoqiaoyun --gzip --archive' > out/qiaoqiaoyun.archive.gz
+          ls -la out
+      - name: Pack
+        id: pack
+        env:
+          SLUG: ${{ steps.src.outputs.slug }}
+          VERSION: ${{ steps.src.outputs.version }}
+          DIR: ${{ steps.src.outputs.dir }}
+        run: python3 scripts/qqy-pack.py "$DIR" "$RUNNER_TEMP/qqy/out" qqy-export "$RUNNER_TEMP/zips" "$SLUG" "$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: zips, path: "${{ runner.temp }}/zips/*.zip", retention-days: 1, compression-level: 0 }
+      - name: 敲敲云 log on failure
+        if: failure()
+        run: cd "$RUNNER_TEMP/qqy" 2>/dev/null && docker compose logs --tail 120 qiaoqiaoyun-system || true
+
+  publish:
+    needs: [start, rebuild]
+    if: ${{ !cancelled() && needs.start.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+      CALLBACK_URL: ${{ inputs.origin }}/api/factory/jobs/${{ inputs.job_id }}/qqy-export
+      DEPLOY: ${{ needs.rebuild.outputs.deploy }}
+      DB: ${{ needs.rebuild.outputs.db }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Report a failed rebuild
+        if: needs.rebuild.result != 'success'
+        run: |
+          scripts/callback.sh '{"status":"failed","message":"按规格重建这套系统没有成功，请稍后重试；如果一直失败，可以先在对话里让 AI 修一下再导出"}'
+          exit 1
+      - uses: actions/download-artifact@v4
+        with: { name: zips, path: zips }
+      - name: Upload to the release
+        run: |
+          for n in "$DEPLOY" "$DB"; do printf '%s' "$n" | grep -Eq '^[A-Za-z0-9._-]{1,160}$' || { echo "::error::bad name $n"; exit 1; }; done
+          tag="qqyexport-$JOB_ID"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$tag" --notes "零代码应用部署包和数据库" --prerelease
+          gh release upload "$tag" "zips/$DEPLOY" "zips/$DB" --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Tell the Worker
+        run: |
+          body=$(python3 -c "import json,os;print(json.dumps({'status':'done','files':[{'kind':'deploy','name':os.environ['DEPLOY'],'size':os.path.getsize('zips/'+os.environ['DEPLOY'])},{'kind':'db','name':os.environ['DB'],'size':os.path.getsize('zips/'+os.environ['DB'])}]}))")
+          scripts/callback.sh "$body"
+      - name: Report a failure
+        if: failure() && needs.rebuild.result == 'success'
+        run: scripts/callback.sh '{"status":"failed","message":"上传部署包失败，请稍后重试"}'

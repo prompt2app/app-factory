@@ -1,0 +1,77 @@
+# 敲敲云 2.4.0 + 本系统：docker compose up -d
+# 镜像全部是敲敲云官方镜像（阿里云 jeecgdocker），首次启动时自动导入 init/ 里的数据库（已包含本系统）。
+services:
+  qiaoqiaoyun-mysql:
+    image: registry.cn-hangzhou.aliyuncs.com/jeecgdocker/qiaoqiaoyun-mysql:2.4.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_ROOT_HOST: '%'
+      TZ: Asia/Shanghai
+    restart: always
+    container_name: qiaoqiaoyun-mysql
+    command:
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_general_ci
+      --explicit_defaults_for_timestamp=true
+      --lower_case_table_names=1
+      --max_allowed_packet=128M
+      --default-authentication-plugin=caching_sha2_password
+    volumes:
+      - ./init/mysql:/docker-entrypoint-initdb.d:ro
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -h127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD -e 'select 1 from qiaoqiaoyun.sys_user limit 1' > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+    networks: [qiaoqiaoyun]
+
+  qiaoqiaoyun-redis:
+    image: registry.cn-hangzhou.aliyuncs.com/jeecgdocker/redis:5.0
+    restart: always
+    container_name: qiaoqiaoyun-redis
+    hostname: qiaoqiaoyun-redis
+    networks: [qiaoqiaoyun]
+
+  qiaoqiaoyun-mongo:
+    image: registry.cn-hangzhou.aliyuncs.com/jeecgdocker/qiaoqiaoyun-mongo:2.4.0
+    restart: always
+    container_name: qiaoqiaoyun-mongo
+    volumes:
+      - ./init/mongo:/docker-entrypoint-initdb.d:ro
+      - mongo-data:/data/db
+    networks: [qiaoqiaoyun]
+
+  qiaoqiaoyun-system:
+    image: registry.cn-hangzhou.aliyuncs.com/jeecgdocker/qiaoqiaoyun-system:2.4.0
+    restart: on-failure
+    container_name: qiaoqiaoyun-system
+    hostname: qiaoqiaoyun-system
+    environment:
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+    depends_on:
+      qiaoqiaoyun-mysql: { condition: service_healthy }
+      qiaoqiaoyun-redis: { condition: service_started }
+      qiaoqiaoyun-mongo: { condition: service_started }
+    ports:
+      - "${QQY_PORT:-80}:80"
+    networks: [qiaoqiaoyun]
+
+  # 手机端 H5：http://<服务器IP>:8051
+  qiaoqiaoyun-h5:
+    image: registry.cn-hangzhou.aliyuncs.com/jeecgdocker/qiaoqiaoyun-h5:2.4.0
+    restart: always
+    container_name: qiaoqiaoyun-h5
+    depends_on: [qiaoqiaoyun-system]
+    ports:
+      - "${QQY_H5_PORT:-8051}:80"
+    networks: [qiaoqiaoyun]
+
+volumes:
+  mysql-data:
+  mongo-data:
+
+networks:
+  qiaoqiaoyun:
+    name: qiaoqiaoyun
