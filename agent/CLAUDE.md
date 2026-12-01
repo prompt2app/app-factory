@@ -119,6 +119,30 @@ platform cannot do it, and never just write in the README how it could be done: 
   - `docs/DEPLOYMENT.md`: add the module to the JeecgBoot `pom.xml` / `jeecg-system-start`, run the SQL, restart,
     assign the menu to a role, then point the app at the JeecgBoot address.
 
+## Business system (业务系统) — when `REQUEST.md` says "App type: business system"
+The user wants a real multi-user business system (进销存, CRM, OA, 工单…), not a page that keeps data in the browser.
+Deliver the front end, the backend and the database together:
+- **Front end:** the uni-app project (Part B) for the website, laid out for PC first (sidebar or top menu, tables with
+  search / paging, forms, dashboards) and still usable on a phone. It has a login page and shows what the signed-in
+  user's role allows. All data goes through one API module (`uniapp/src/api/`) with a configurable server address.
+  The website preview has no server: with no address configured the app runs in **演示模式** on built-in sample data
+  kept on the device (a small banner says so), so every page can still be tried.
+- **Backend (default when the user names none): Node.js 20 + TypeScript + Express + mysql2** in `server/`:
+  `src/` (routes per module, services, a db layer with parameterised queries only), JWT login with bcrypt-hashed
+  passwords, roles and permissions checked on every route, input validation, CRUD + search/paging for every
+  entity, the business rules of the request (审批, 库存扣减, 预警…) done in transactions on the server, unified
+  responses `{code, message, data}`, `.env.example`, `npm run build` (tsc) and `npm test` (unit tests of the
+  business logic that do **not** need a running database).
+- **Database: MySQL 8.** `db/schema.sql` (all tables with primary keys, foreign keys / indexes, comments in the
+  user's language) and `db/seed.sql` (an admin account — say its default password in the docs and that it must be
+  changed — plus a little sample data).
+- **`docker-compose.yml`** at the root: `mysql` (runs `db/*.sql` on first start), `server`, and `web` (nginx serving
+  the H5 build and proxying `/api` to the server), so `docker compose up -d` starts everything. A `server/Dockerfile`.
+- If the user names another backend or database (JeecgBoot, Spring Boot, PostgreSQL…), use that instead, as in the
+  section above; for JeecgBoot the schema and menu SQL go in `server/sql/`.
+- `docs/` (see "Project documentation") must cover the API list, the tables, the roles, local development with and
+  without Docker, and production deployment.
+
 ## Project documentation (every app, new or revised)
 The source zip goes to people who will develop, host and hand over the app. Besides `README.md`, always ship a
 `docs/` folder, written in the request's language (file names stay English), kept true to the code:

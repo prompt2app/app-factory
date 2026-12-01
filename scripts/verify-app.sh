@@ -34,6 +34,13 @@ if $want_h5 || $want_weixin; then
   grep -q '"touristappid"' uniapp/src/manifest.json || missing "uniapp/src/manifest.json must keep mp-weixin appid \"touristappid\""
 fi
 
+# 业务系统 (APP_KIND=business): the backend and its database are deliverables too.
+if [ "${APP_KIND:-}" = "business" ]; then
+  [ -d server ] || missing "server/ (the backend)"
+  for f in docs/ARCHITECTURE.md docs/DEVELOPMENT.md docs/DEPLOYMENT.md; do [ -f "$f" ] || missing "$f"; done
+  ls db/*.sql server/sql/*.sql server/db/*.sql >/dev/null 2>&1 || missing "the database schema (db/schema.sql)"
+fi
+
 gates=()
 if $want_tauri; then
   gates+=(
@@ -54,6 +61,15 @@ if $want_h5 || $want_weixin; then
   fi
   # Unit tests for the pure logic, when the project defines them.
   gates+=("cd uniapp && if node -e 'process.exit(require(\"./package.json\").scripts?.test ? 0 : 1)'; then npm test; fi")
+fi
+
+# A Node.js backend must install, build and pass its own tests (which must not need a running database).
+if [ -f server/package.json ]; then
+  gates+=(
+    "cd server && npm install --no-audit --no-fund"
+    "cd server && npm run build --if-present"
+    "cd server && if node -e 'process.exit(require(\"./package.json\").scripts?.test ? 0 : 1)'; then npm test; fi"
+  )
 fi
 
 for gate in "${gates[@]}"; do

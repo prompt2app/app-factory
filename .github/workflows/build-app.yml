@@ -51,6 +51,7 @@ on:
       mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
       parent_id:   { description: "revise: job id (uuid) whose release holds the source to start from", required: false, type: string, default: "" }
       version:     { description: "revise: version to give the app (e.g. 1.1.0)", required: false, type: string, default: "" }
+      app_kind:    { description: "empty = an app; business = 业务系统 (front end + backend + database, see agent/CLAUDE.md)", required: false, type: string, default: "" }
 
 # Least privilege by default; only the publish job may write to the repository.
 permissions:
@@ -63,6 +64,7 @@ concurrency:
 # Inputs are passed through env, never interpolated into shell scripts (no injection surface).
 env:
   JOB_ID: ${{ inputs.job_id }}
+  APP_KIND: ${{ inputs.app_kind }}
   IMAGE_COUNT: ${{ inputs.image_count }}
   MODEL_INPUT: ${{ inputs.model }}
   DEFAULT_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
@@ -196,6 +198,9 @@ jobs:
             } >> work/REQUEST.md
           fi
           printf '\n\nTarget platforms: %s\n' "$PLATFORMS" >> work/REQUEST.md
+          if [ "$APP_KIND" = "business" ]; then
+            printf 'App type: business system (业务系统): build the front end AND the backend AND the database, see CLAUDE.md section "Business system".\n' >> work/REQUEST.md
+          fi
           # The uni-app project starts from the official CLI template (retry: GitHub tarball download).
           if [ "$WEB" = "true" ] && [ ! -f work/uniapp/package.json ]; then
             for i in 1 2 3; do
