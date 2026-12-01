@@ -232,6 +232,7 @@ jobs:
             if [ -z "${!v:-}" ]; then unset "$v"; fi
           done
           npm install -g @anthropic-ai/claude-code >/dev/null
+          scripts/install-skills.sh  # frontend-design etc. as user skills (~/.claude/skills)
           cd work
           model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
           task="Read CLAUDE.md and REQUEST.md, then build the app exactly as CLAUDE.md requires. Keep going until every build and test command passes."

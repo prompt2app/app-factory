@@ -80,7 +80,9 @@ jobs:
         with: { node-version: 22 }
 
       - name: Install Claude Code
-        run: npm install -g @anthropic-ai/claude-code >/dev/null
+        run: |
+          npm install -g @anthropic-ai/claude-code >/dev/null
+          scripts/install-skills.sh  # frontend-design etc. as user skills (~/.claude/skills)
 
       - name: Prepare workspace
         env:

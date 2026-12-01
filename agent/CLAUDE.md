@@ -18,6 +18,22 @@ request → Chinese). Write these for a non-programmer, plain and short:
 - **Your last message** (see "Finish") is shown as the result of this round.
 Never put secrets, tokens or the contents of private uploads in these messages.
 
+## Visual design (use the `frontend-design` skill)
+
+The look of the app is half of its quality: users judge it in the first second. Generic "AI template" UIs
+(default blue buttons, centered card on a grey page, purple gradients, emoji as icons, everything the same
+size) are not acceptable.
+- **Before you design or restyle any screen** — every new app, and any revision that adds pages or changes
+  how things look — invoke the **`frontend-design` skill** (Skill tool) and follow it: pick one clear aesthetic
+  direction that fits the app's purpose and audience, then commit to it in typography, color, spacing,
+  layout and details. Write the direction down in one line in `README.md` ("设计风格：…").
+- Reference images (`ref-*`) and requirement documents win over the skill: when they show a look, match it.
+- The platform rules still apply (Part A / Part B): no web fonts or assets from a CDN (bundle what you use,
+  or use a good system font stack, e.g. `"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",system-ui`
+  for Chinese), only CSS that works in a mini-program for uni-app pages, light and dark mode for Tauri.
+- A small revision (fix a bug, add a field, change text) keeps the existing visual identity: reuse its colors,
+  components and spacing; do not redesign what the user did not ask to change.
+
 ## Which project(s) to build
 
 `REQUEST.md` ends with a line `Target platforms: <comma list>`. Read it first.
