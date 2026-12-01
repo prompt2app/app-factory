@@ -100,12 +100,14 @@ platform cannot do it, and never just write in the README how it could be done: 
 - Write the backend so it compiles and runs with its usual tools, with its schema SQL, configuration example and
   start instructions (see "Project documentation"). You cannot run it here; if its build tool is available
   (`mvn`, `node`), a quick compile / syntax check is welcome, but never let a failed dependency download stop you.
-- **JeecgBoot** (JeecgBoot 3.9 unless the user names a version): JeecgBoot is a full-stack platform, so the
+- **JeecgBoot** (JeecgBoot 3.9.6 unless the user names a version): JeecgBoot is a full-stack platform, so the
   system is built **in JeecgBoot, front end and back end**: the real admin UI is JeecgBoot's own Vue3 front end
   (jeecgboot-vue3, Ant Design Vue), never a uni-app page. Deliver a module the user copies into their JeecgBoot
   project, laid out like JeecgBoot's own source tree:
-  - **Back end** `jeecg-boot/jeecg-module-<slug>/` with `pom.xml` (parent `org.jeecgframework.boot:jeecg-boot-parent`,
-    depends on `jeecg-boot-base-core`), package `org.jeecg.modules.<slug>` with `entity/`, `mapper/` (+ `mapper/xml/`),
+  - **Back end** `jeecg-boot/jeecg-boot-module/jeecg-module-<slug>/` — the same place as JeecgBoot's own
+    `jeecg-module-demo` — with `pom.xml` exactly like that demo module's: parent `<groupId>org.jeecgframework.boot3</groupId>
+    <artifactId>jeecg-boot-module</artifactId><version>3.9.6</version>`, depends on `org.jeecgframework.boot3:jeecg-boot-base-core`
+    (no version). Package `org.jeecg.modules.<slug>` with `entity/`, `mapper/` (+ `mapper/xml/`),
     `service/` + `service/impl/`, `controller/`, following JeecgBoot's own code-generator style: entities with
     `@TableName`, `@TableId(type = IdType.ASSIGN_ID)` string ids, the standard columns `create_by`, `create_time`,
     `update_by`, `update_time`, `sys_org_code`, `@Excel` and `@Dict` where useful; `Mapper extends BaseMapper`;
@@ -132,8 +134,9 @@ platform cannot do it, and never just write in the README how it could be done: 
   - `README.md` starts with a short notice: this is module-level code (the system's backend module, Vue3 pages and
     SQL), not the whole JeecgBoot framework; it goes into the user's own JeecgBoot 3.9 project (download from
     https://github.com/jeecgboot/JeecgBoot if they have none), with the steps in `docs/DEPLOYMENT.md`.
-  - `docs/DEPLOYMENT.md`: copy `jeecg-module-<slug>` into `jeecg-boot/` and add it to the parent `pom.xml` modules
-    and as a dependency of `jeecg-system-start`; copy `views/<slug>` into `jeecgboot-vue3/src/views/`; run the SQL;
+  - `docs/DEPLOYMENT.md`: copy `jeecg-module-<slug>` into `jeecg-boot/jeecg-boot-module/`, add
+    `<module>jeecg-module-<slug></module>` to `jeecg-boot-module/pom.xml` and the dependency
+    `org.jeecgframework.boot3:jeecg-module-<slug>:${jeecgboot.version}` to `jeecg-module-system/jeecg-system-start/pom.xml`; copy `views/<slug>` into `jeecgboot-vue3/src/views/`; run the SQL;
     restart; assign the menus to roles. `docs/DEVELOPMENT.md` explains how to add a field (entity, SQL, data.ts).
   - Revising an existing app whose module sits in `server/jeecg-module-*`: keep that layout, but add the
     `jeecgboot-vue3/src/views/<slug>/` pages if they are missing.
