@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""完整工程: merge the JeecgBoot module of an app into the official JeecgBoot source tree.
+
+Usage:  jeecg-full.py <source.zip> <jeecgboot dir> <out dir>
+  <source.zip>      the app's source zip (<slug>/… inside)
+  <jeecgboot dir>   an unpacked official JeecgBoot release (holds jeecg-boot/ and jeecgboot-vue3/)
+  <out dir>         gets <slug>-jeecgboot/ (the merged project) and meta.json {slug, version, modules, views, sql}
+
+The module goes where JeecgBoot keeps its own business modules (jeecg-boot/jeecg-boot-module/<name>, like
+jeecg-module-demo), with its pom's parent and JeecgBoot group ids set to this JeecgBoot's own, listed in
+jeecg-boot-module/pom.xml and added as a dependency of jeecg-system-start. The Vue3 pages go to
+jeecgboot-vue3/src/views/, the SQL to jeecg-boot/db/<slug>/, the app's README and docs to <slug>-docs/.
+"""
+import json
+import os
+import re
+import shutil
+import sys
+import zipfile
+
+
+def die(msg):
+    print(f"::error::{msg}")
+    sys.exit(1)
+
+
+def read(p):
+    with open(p, encoding="utf-8") as f:
+        return f.read()
+
+
+def write(p, s):
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(s)
+
+
+def main(src_zip, jb, out):
+    work = os.path.join(out, "_src")
+    shutil.rmtree(work, ignore_errors=True)
+    with zipfile.ZipFile(src_zip) as z:
+        for n in z.namelist():
+            if n.startswith("/") or ".." in n.split("/"):
+                die(f"unsafe path in the source zip: {n}")
+        z.extractall(work)
+    tops = [d for d in os.listdir(work) if os.path.isdir(os.path.join(work, d))]
+    if len(tops) != 1:
+        die("the source zip should hold one top folder")
+    slug = tops[0]
+    app = os.path.join(work, slug)
+    version = ""
+    try:
+        version = str(json.loads(read(os.path.join(app, "app.json"))).get("version") or "")
+    except (OSError, ValueError):
+        pass
+
+    root_pom = read(os.path.join(jb, "jeecg-boot", "pom.xml"))
+    m = re.search(r"<groupId>([^<]+)</groupId>\s*<artifactId>jeecg-boot-parent</artifactId>\s*<version>([^<]+)</version>", root_pom)
+    if not m:
+        die("not a JeecgBoot source tree (jeecg-boot/pom.xml has no jeecg-boot-parent)")
+    group, jb_version = m.group(1), m.group(2)
+
+    dest = os.path.join(out, f"{slug}-jeecgboot")
+    shutil.rmtree(dest, ignore_errors=True)
+    shutil.copytree(jb, dest, symlinks=False)
+    mod_parent = os.path.join(dest, "jeecg-boot", "jeecg-boot-module")
+    start_pom_path = os.path.join(dest, "jeecg-boot", "jeecg-module-system", "jeecg-system-start", "pom.xml")
+
+    # Backend modules: every folder named jeecg-module-* with a pom.xml, wherever the app keeps it.
+    modules = []
+    for dirpath, dirs, files in os.walk(app):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", "target", ".git")]
+        name = os.path.basename(dirpath)
+        if name.startswith("jeecg-module-") and "pom.xml" in files:
+            if name in modules or os.path.exists(os.path.join(mod_parent, name)):
+                die(f"module {name} clashes with one of JeecgBoot's own")
+            shutil.copytree(dirpath, os.path.join(mod_parent, name))
+            modules.append(name)
+            dirs[:] = []
+    if not modules:
+        die("the app has no JeecgBoot module (no jeecg-module-*/pom.xml)")
+
+    for name in modules:
+        p = os.path.join(mod_parent, name, "pom.xml")
+        s = read(p)
+        parent = f"<parent>\n        <groupId>{group}</groupId>\n        <artifactId>jeecg-boot-module</artifactId>\n        <version>{jb_version}</version>\n    </parent>"
+        if re.search(r"<parent>.*?</parent>", s, re.S):
+            s = re.sub(r"<parent>.*?</parent>", parent, s, count=1, flags=re.S)
+        else:
+            s = s.replace("<modelVersion>4.0.0</modelVersion>", "<modelVersion>4.0.0</modelVersion>\n    " + parent, 1)
+        # JeecgBoot's own artifacts under this release's group id (3.9 moved to org.jeecgframework.boot3).
+        s = re.sub(r"<groupId>org\.jeecgframework\.boot3?</groupId>", f"<groupId>{group}</groupId>", s)
+        # The module's own groupId / version come from the parent.
+        head = s.split("<dependencies>")[0]
+        head2 = re.sub(r"(</parent>.*?)<groupId>[^<]*</groupId>\s*", r"\1", head, count=1, flags=re.S)
+        head2 = re.sub(r"(</parent>.*?<artifactId>[^<]*</artifactId>\s*)<version>[^<]*</version>\s*", r"\1", head2, count=1, flags=re.S)
+        s = s.replace(head, head2, 1)
+        # ISysBaseAPI and the other system APIs come from jeecg-system-local-api (as in jeecg-boot-module-airag).
+        uses_api = False
+        for dp, _, fs in os.walk(os.path.join(mod_parent, name, "src")):
+            for f in fs:
+                if f.endswith(".java") and "org.jeecg.common.system.api" in read(os.path.join(dp, f)):
+                    uses_api = True
+        if uses_api and "jeecg-system-local-api" not in s:
+            dep = f"<dependency>\n            <groupId>{group}</groupId>\n            <artifactId>jeecg-system-local-api</artifactId>\n        </dependency>\n        "
+            s = re.sub(r"(<dependencies>\s*)", r"\1" + dep, s, count=1) if "<dependencies>" in s else s.replace("</project>", f"    <dependencies>\n        {dep}</dependencies>\n</project>")
+        write(p, s)
+
+    agg = os.path.join(mod_parent, "pom.xml")
+    s = read(agg)
+    add = "".join(f"\n        <module>{n}</module>" for n in modules)
+    s, k = re.subn(r"(<modules>)", r"\1" + add, s, count=1)
+    if not k:
+        die("jeecg-boot-module/pom.xml has no <modules>")
+    write(agg, s)
+
+    s = read(start_pom_path)
+    deps = "".join(
+        f"\n        <dependency>\n            <groupId>{group}</groupId>\n            <artifactId>{n}</artifactId>\n            <version>${{jeecgboot.version}}</version>\n        </dependency>"
+        for n in modules)
+    s, k = re.subn(r"(<dependencies>)", r"\1" + deps, s, count=1)
+    if not k:
+        die("jeecg-system-start/pom.xml has no <dependencies>")
+    write(start_pom_path, s)
+
+    # Vue3 pages: <anything>/jeecgboot-vue3/src/views/<x>/ -> jeecgboot-vue3/src/views/<x>/
+    views = []
+    for dirpath, dirs, files in os.walk(app):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", "dist", ".git")]
+        if dirpath.replace(os.sep, "/").endswith("jeecgboot-vue3/src/views"):
+            for d in sorted(dirs):
+                target = os.path.join(dest, "jeecgboot-vue3", "src", "views", d)
+                if os.path.exists(target):
+                    die(f"views/{d} clashes with one of JeecgBoot's own pages")
+                shutil.copytree(os.path.join(dirpath, d), target)
+                views.append(d)
+            dirs[:] = []
+
+    # SQL: every .sql of the app (outside the uni-app demo) -> jeecg-boot/db/<slug>/
+    sql_dir = os.path.join(dest, "jeecg-boot", "db", slug)
+    sqls = []
+    for dirpath, dirs, files in os.walk(app):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", "uniapp", ".git", "target")]
+        for f in sorted(files):
+            if f.endswith(".sql"):
+                os.makedirs(sql_dir, exist_ok=True)
+                rel = os.path.relpath(os.path.join(dirpath, f), app).replace(os.sep, "/")
+                name = f if f not in sqls else rel.replace("/", "_")
+                shutil.copy2(os.path.join(dirpath, f), os.path.join(sql_dir, name))
+                sqls.append(name)
+
+    docs = os.path.join(dest, f"{slug}-docs")
+    os.makedirs(docs, exist_ok=True)
+    for f in ("README.md", "CHANGELOG.md", "LICENSE"):
+        if os.path.isfile(os.path.join(app, f)):
+            shutil.copy2(os.path.join(app, f), os.path.join(docs, f))
+    if os.path.isdir(os.path.join(app, "docs")):
+        shutil.copytree(os.path.join(app, "docs"), os.path.join(docs, "docs"))
+
+    base_sql = sorted(f for f in os.listdir(os.path.join(dest, "jeecg-boot", "db")) if f.startswith("jeecgboot-mysql") and f.endswith(".sql"))
+    write(os.path.join(dest, f"START-{slug}.md"), f"""# {slug}：完整 JeecgBoot 工程
+
+这是官方 JeecgBoot {jb_version} 源码，已经合入本系统：
+
+- 后端模块：{", ".join(f"`jeecg-boot/jeecg-boot-module/{n}`" for n in modules)}（已加进 `jeecg-boot-module/pom.xml` 的模块列表和 `jeecg-system-start` 的依赖）
+- 前端页面：{", ".join(f"`jeecgboot-vue3/src/views/{v}`" for v in views) or "（无）"}
+- SQL：`jeecg-boot/db/{slug}/`（{", ".join(sqls) or "无"}）
+- 本系统的说明文档：`{slug}-docs/`
+
+## 启动步骤
+
+1. 准备 MySQL 5.7+ / 8.0 和 Redis，新建数据库 `jeecg-boot`（utf8mb4）。
+2. 先执行 JeecgBoot 自带的初始化脚本 `jeecg-boot/db/{base_sql[0] if base_sql else "jeecgboot-mysql-5.7.sql"}`，再执行 `jeecg-boot/db/{slug}/` 里本系统的脚本（建表、字典、菜单和权限）。
+3. 后端（JDK 17 + Maven）：按需修改 `jeecg-boot/jeecg-module-system/jeecg-system-start/src/main/resources/application-dev.yml` 里的数据库和 Redis 地址，然后在 `jeecg-boot/` 下执行 `mvn clean install -DskipTests`，运行 `jeecg-system-start` 的 `JeecgSystemApplication`。
+4. 前端（Node 20 + pnpm）：在 `jeecgboot-vue3/` 下执行 `pnpm install`，再执行 `pnpm dev`。
+5. 用 JeecgBoot 默认管理员登录（admin / 123456，上线前务必修改），菜单里就能看到本系统；其他角色要在「角色管理」里授权菜单。
+
+JeecgBoot 的通用说明见根目录 `README.md`，本系统的详细说明见 `{slug}-docs/`。
+""")
+    write(os.path.join(out, "meta.json"), json.dumps({"slug": slug, "version": version, "jeecgboot": jb_version, "modules": modules, "views": views, "sql": sqls}, ensure_ascii=False))
+    shutil.rmtree(work, ignore_errors=True)
+    print(json.dumps({"slug": slug, "modules": modules, "views": views, "sql": sqls}, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4:
+        die("usage: jeecg-full.py <source.zip> <jeecgboot dir> <out dir>")
+    main(*sys.argv[1:])

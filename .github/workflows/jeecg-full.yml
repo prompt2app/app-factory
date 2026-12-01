@@ -1,0 +1,152 @@
+# 完整工程 for a JeecgBoot app: the official JeecgBoot source with the app's module merged in, one zip.
+#
+#   1. merge    the app's source zip (release job-<id>, else the Worker) + JeecgBoot <tag> from GitHub ->
+#               scripts/jeecg-full.py -> <slug>-<version>-jeecgboot-full.zip (artifact). No AI, no app code runs.
+#   2. compile  mvn compile of the app's module and what it needs. The module's pom.xml was written by an AI, so
+#               this job holds no secret and no token that can write anything.
+#   3. publish  the zip to release jeecgfull-<id>; the Worker is told the result (POST /api/factory/jobs/<id>/jeecg-full,
+#               signed like callbacks) with whether the backend compiled and the compiler errors if not.
+name: jeecg-full
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:  { description: "job id (uuid) of the version", required: true, type: string }
+      origin:  { description: "Worker origin, e.g. https://prompt2app.dev", required: true, type: string }
+      jeecg_tag: { description: "JeecgBoot release tag", required: false, type: string, default: "v3.9.6" }
+
+run-name: jeecg-full ${{ inputs.job_id }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jeecg-full-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ORIGIN: ${{ inputs.origin }}
+      JOB_ID: ${{ inputs.job_id }}
+      CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+      CALLBACK_URL: ${{ inputs.origin }}/api/factory/jobs/${{ inputs.job_id }}/jeecg-full
+    outputs:
+      name: ${{ steps.zip.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check inputs
+        run: |
+          printf '%s' "$JOB_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad job id"; exit 1; }
+          printf '%s' "$ORIGIN" | grep -Eq '^https?://[A-Za-z0-9.:-]+$' || { echo "::error::bad origin"; exit 1; }
+          printf '%s' "${{ inputs.jeecg_tag }}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad tag"; exit 1; }
+      - name: Tell the Worker it started
+        run: scripts/callback.sh "{\"status\":\"building\",\"run_id\":\"${{ github.run_id }}\"}"
+      - name: Fetch the app's source
+        run: scripts/fetch-source.sh "$JOB_ID" "$RUNNER_TEMP/source.zip"
+      - name: Fetch JeecgBoot
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jb.tgz" "https://codeload.github.com/jeecgboot/JeecgBoot/tar.gz/refs/tags/${{ inputs.jeecg_tag }}"
+          mkdir -p "$RUNNER_TEMP/jb" && tar xzf "$RUNNER_TEMP/jb.tgz" -C "$RUNNER_TEMP/jb" --strip-components=1
+      - name: Merge
+        run: python3 scripts/jeecg-full.py "$RUNNER_TEMP/source.zip" "$RUNNER_TEMP/jb" "$RUNNER_TEMP/out"
+      - name: Zip
+        id: zip
+        run: |
+          cd "$RUNNER_TEMP/out"
+          slug=$(python3 -c 'import json;print(json.load(open("meta.json"))["slug"])')
+          ver=$(python3 -c 'import json;print(json.load(open("meta.json"))["version"] or "1.0.0")')
+          name="${slug}-${ver}-jeecgboot-full.zip"
+          printf '%s' "$name" | grep -Eq '^[A-Za-z0-9._-]{1,160}$' || { echo "::error::bad file name $name"; exit 1; }
+          zip -qr "$RUNNER_TEMP/$name" "${slug}-jeecgboot" -x '*/.git/*' '*/node_modules/*' '*/target/*'
+          ls -la "$RUNNER_TEMP/$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: full, path: "${{ runner.temp }}/${{ steps.zip.outputs.name }}", retention-days: 1, compression-level: 0 }
+      - name: Report a failure
+        if: failure()
+        run: scripts/callback.sh '{"status":"failed","message":"合并工程失败，请稍后重试"}'
+
+  compile:
+    needs: merge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      ok: ${{ steps.mvn.outputs.ok }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: full, path: art }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Cache Maven
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: m2-jeecg-${{ inputs.jeecg_tag }}
+          restore-keys: m2-jeecg-
+      - name: Compile the module
+        id: mvn
+        run: |
+          cd art && unzip -q *.zip && cd */jeecg-boot
+          mods=$(ls -d jeecg-boot-module/jeecg-module-* | grep -v '/jeecg-module-demo$' | paste -sd, -)
+          echo "modules: $mods"
+          if mvn -B -q -DskipTests -pl "$mods" -am compile > "$RUNNER_TEMP/mvn.log" 2>&1; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+          grep -E '^\[ERROR\]' "$RUNNER_TEMP/mvn.log" | grep -v -E 'Help 1|re-run|Re-run|full stack|For more information|After correcting|resume the build|^\[ERROR\] *$' \
+            | sed -E 's#/home/runner/[^ ]*/jeecg-boot/##' | head -40 > "$RUNNER_TEMP/errors.txt" || true
+          cat "$RUNNER_TEMP/errors.txt"
+      - uses: actions/upload-artifact@v4
+        with: { name: compile-errors, path: "${{ runner.temp }}/errors.txt", retention-days: 1 }
+
+  publish:
+    needs: [merge, compile]
+    if: ${{ !cancelled() && needs.merge.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      JOB_ID: ${{ inputs.job_id }}
+      NAME: ${{ needs.merge.outputs.name }}
+      COMPILED: ${{ needs.compile.outputs.ok }}
+      CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+      CALLBACK_URL: ${{ inputs.origin }}/api/factory/jobs/${{ inputs.job_id }}/jeecg-full
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: full, path: art }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: compile-errors, path: errs }
+      - name: Upload to the release
+        run: |
+          tag="jeecgfull-$JOB_ID"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --title "$tag" --notes "完整 JeecgBoot 工程" --prerelease
+          gh release upload "$tag" "art/$NAME" --repo "$GITHUB_REPOSITORY" --clobber
+      - name: Tell the Worker
+        run: |
+          size=$(stat -c %s "art/$NAME")
+          python3 - "$NAME" "$size" "${COMPILED:-}" <<'PY' > body.json
+          import json, os, sys
+          name, size, ok = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          errs = ""
+          try:
+              errs = open("errs/errors.txt", encoding="utf-8", errors="replace").read()[:6000]
+          except OSError:
+              pass
+          print(json.dumps({"status": "done", "name": name, "size": size,
+                            "compiled": True if ok == "true" else False if ok == "false" else None,
+                            "errors": errs}, ensure_ascii=False))
+          PY
+          scripts/callback.sh "$(cat body.json)"
+      - name: Report a failure
+        if: failure()
+        run: scripts/callback.sh '{"status":"failed","message":"上传完整工程失败，请稍后重试"}'

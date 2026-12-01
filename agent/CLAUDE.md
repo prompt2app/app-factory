@@ -107,7 +107,8 @@ platform cannot do it, and never just write in the README how it could be done: 
   - **Back end** `jeecg-boot/jeecg-boot-module/jeecg-module-<slug>/` — the same place as JeecgBoot's own
     `jeecg-module-demo` — with `pom.xml` exactly like that demo module's: parent `<groupId>org.jeecgframework.boot3</groupId>
     <artifactId>jeecg-boot-module</artifactId><version>3.9.6</version>`, depends on `org.jeecgframework.boot3:jeecg-boot-base-core`
-    (no version). Package `org.jeecg.modules.<slug>` with `entity/`, `mapper/` (+ `mapper/xml/`),
+    (no version), plus `org.jeecgframework.boot3:jeecg-system-local-api` (no version) when the code uses
+    `ISysBaseAPI` / `org.jeecg.common.system.api` (current user, dictionaries…). Package `org.jeecg.modules.<slug>` with `entity/`, `mapper/` (+ `mapper/xml/`),
     `service/` + `service/impl/`, `controller/`, following JeecgBoot's own code-generator style: entities with
     `@TableName`, `@TableId(type = IdType.ASSIGN_ID)` string ids, the standard columns `create_by`, `create_time`,
     `update_by`, `update_time`, `sys_org_code`, `@Excel` and `@Dict` where useful; `Mapper extends BaseMapper`;
