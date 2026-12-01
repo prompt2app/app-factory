@@ -542,6 +542,7 @@ jobs:
           cp -R agent/qqy-skills/jeecg-lowcode-* ~/.claude/skills/
           export JEECG_LOWCODE_WORKDIR="$PWD/work/qqy"
           export SKILLS="$HOME/.claude/skills"
+          export PYTHONPATH="$PWD/scripts/pyua"  # urllib User-Agent (Cloudflare refuses the default one)
           cd work
           model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
           task="Read CLAUDE.md and REQUEST.md, then build the business system in 敲敲云 exactly as CLAUDE.md requires, with the 敲敲云 skills. Keep going until the delivery gate passes and app.json, README.md and qqy/replay.sh are written."
@@ -578,7 +579,7 @@ jobs:
         id: verify1
         if: steps.refusal.outputs.refused != 'true'
         continue-on-error: true
-        run: python3 scripts/verify-nocode.py work 2>&1 | tee "$RUNNER_TEMP/verify1.log"; exit "${PIPESTATUS[0]}"
+        run: PYTHONPATH="$PWD/scripts/pyua" python3 scripts/verify-nocode.py work 2>&1 | tee "$RUNNER_TEMP/verify1.log"; exit "${PIPESTATUS[0]}"
 
       - name: Claude Code fixes what is missing (one attempt)
         if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
@@ -593,7 +594,7 @@ jobs:
           for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
             if [ -z "${!v:-}" ]; then unset "$v"; fi
           done
-          export JEECG_LOWCODE_WORKDIR="$PWD/work/qqy" SKILLS="$HOME/.claude/skills"
+          export JEECG_LOWCODE_WORKDIR="$PWD/work/qqy" SKILLS="$HOME/.claude/skills" PYTHONPATH="$PWD/scripts/pyua"
           { echo "The final check failed. Fix these problems (see CLAUDE.md), without changing the requirements:"; echo; cat "$RUNNER_TEMP/verify1.log"; } > "$RUNNER_TEMP/fix.txt"
           cd work
           model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
@@ -612,7 +613,7 @@ jobs:
 
       - name: Check again
         if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
-        run: python3 scripts/verify-nocode.py work
+        run: PYTHONPATH="$PWD/scripts/pyua" python3 scripts/verify-nocode.py work
 
       - name: App metadata
         id: meta
