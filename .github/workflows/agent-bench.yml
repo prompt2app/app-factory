@@ -1,0 +1,125 @@
+# Benchmark (test branch only): the same H5 app request written by Claude Code and by pi
+# (npm @mariozechner/pi-coding-agent), same model, same CLAUDE.md, same uni-app template, same h5 gate.
+# Measures wall time of the agent run, turns, tool calls, tokens, cost, and whether `npm run build:h5` passes.
+# Nothing is sent to the Worker (no callbacks), nothing is published.
+#
+# Runs on every push to test/pi-agent (a workflow that is not on main cannot be dispatched through the API),
+# or by hand with workflow_dispatch once this file is on the default branch.
+name: agent-bench
+run-name: "agent bench ${{ github.sha }}"
+
+on:
+  push:
+    branches: [test/pi-agent]
+    paths: [".github/workflows/agent-bench.yml", "bench/**"]
+  workflow_dispatch:
+    inputs:
+      request: { description: "app request", required: false, type: string, default: "" }
+
+permissions:
+  contents: read
+
+env:
+  DEFAULT_REQUEST: "做一个个人记账 H5 应用：记录收入和支出（金额、分类、备注、日期），首页显示本月收支汇总和按分类的统计，支持编辑和删除记录，数据保存在本地。界面简洁好看，适配手机。"
+  MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
+
+jobs:
+  run:
+    strategy:
+      fail-fast: false
+      matrix:
+        agent: [claude, pi]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Prepare workspace (same as build-app.yml, h5 only)
+        env:
+          REQUEST_IN: ${{ inputs.request }}
+        run: |
+          mkdir -p work
+          printf '%s\n\nTarget platforms: h5\n' "${REQUEST_IN:-$DEFAULT_REQUEST}" > work/REQUEST.md
+          cp agent/CLAUDE.md work/CLAUDE.md
+          for i in 1 2 3; do
+            rm -rf work/uniapp
+            if npx --yes degit dcloudio/uni-preset-vue#vite-ts work/uniapp; then break; fi
+            [ "$i" = 3 ] && { echo "::error::could not fetch the uni-app template"; exit 1; }
+            sleep 5
+          done
+
+      - name: Install the agent (npm)
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          start=$(date +%s)
+          if [ "${{ matrix.agent }}" = claude ]; then
+            npm install -g @anthropic-ai/claude-code >/dev/null && claude --version
+          else
+            npm install -g @mariozechner/pi-coding-agent >/dev/null && pi --version
+            bash bench/pi-setup.sh
+            pi --list-models claude-sonnet-5 || true
+          fi
+          echo "install seconds: $(( $(date +%s) - start ))"
+
+      - name: Agent writes the app (timed)
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          PI_OFFLINE: "1"
+        run: |
+          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          cd work
+          task="Read CLAUDE.md and REQUEST.md, then build the app exactly as CLAUDE.md requires. Keep going until every build and test command passes."
+          start=$(date +%s)
+          if [ "${{ matrix.agent }}" = claude ]; then
+            timeout 40m claude -p "$task" --model "$MODEL" --dangerously-skip-permissions --max-turns 300 \
+              --output-format stream-json --verbose > ../agent.raw.log 2>&1 || echo "::warning::claude exited with $?"
+          else
+            # pi has no permission prompts and loads CLAUDE.md as a context file on its own.
+            timeout 40m pi -p --mode json --model "anthropic/$MODEL" --thinking medium "$task" \
+              > ../agent.raw.log 2>&1 || echo "::warning::pi exited with $?"
+          fi
+          echo "AGENT_SECONDS=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
+          python3 ../scripts/scrub-log.py ../agent.raw.log | tail -c 1500 || true
+
+      - name: H5 gate (same as verify-app.sh)
+        id: gate
+        continue-on-error: true
+        env:
+          PLATFORMS: h5
+        run: scripts/verify-app.sh work "$RUNNER_TEMP/verify.log"
+
+      - name: Summary
+        if: always()
+        run: |
+          ok=false; [ "${{ steps.gate.outcome }}" = success ] && ok=true
+          line=$(python3 bench/summarize.py "${{ matrix.agent }}" agent.raw.log "${AGENT_SECONDS:-0}" "$ok")
+          echo "$line"
+          echo "$line" > bench-${{ matrix.agent }}.json
+          {
+            echo "### ${{ matrix.agent }}"
+            echo '```json'; echo "$line"; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ matrix.agent }}
+          path: |
+            bench-${{ matrix.agent }}.json
+            agent.raw.log
+          retention-days: 7
