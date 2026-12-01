@@ -129,6 +129,9 @@ platform cannot do it, and never just write in the README how it could be done: 
     (`uniapp/`, Part B) that shows the same menus, lists and forms on built-in sample data — a banner on every page
     says it is a 演示版 and that the real system is the JeecgBoot module. Keep it light; the JeecgBoot code is the
     product. README and docs say this clearly.
+  - `README.md` starts with a short notice: this is module-level code (the system's backend module, Vue3 pages and
+    SQL), not the whole JeecgBoot framework; it goes into the user's own JeecgBoot 3.9 project (download from
+    https://github.com/jeecgboot/JeecgBoot if they have none), with the steps in `docs/DEPLOYMENT.md`.
   - `docs/DEPLOYMENT.md`: copy `jeecg-module-<slug>` into `jeecg-boot/` and add it to the parent `pom.xml` modules
     and as a dependency of `jeecg-system-start`; copy `views/<slug>` into `jeecgboot-vue3/src/views/`; run the SQL;
     restart; assign the menus to roles. `docs/DEVELOPMENT.md` explains how to add a field (entity, SQL, data.ts).
