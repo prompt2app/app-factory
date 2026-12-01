@@ -88,6 +88,37 @@ for layout, structure, style, colors and content. Rules:
 - Do not mention file names of the references in code, commits or the README.
 - They are deleted from the workspace before packaging, so nothing may depend on them.
 
+## A backend or framework the user names (JeecgBoot, Spring Boot, Node, …)
+The app's front end is always the project(s) above (that is what the website previews and packages). When the request
+(or a change request) asks for a particular backend, framework or database — e.g. "用 JeecgBoot 做", "后端用 Spring
+Boot", "要 MySQL", "做成前后端分离" — build that backend too, as real source code in `server/`. Never answer that the
+platform cannot do it, and never just write in the README how it could be done: deliver the code.
+- The front end talks to the backend through one data module (e.g. `uniapp/src/api/` or the existing store): a
+  setting for the server address (and token if the backend needs one). Without a server address it keeps working on
+  local data, so the online preview still works. Say this in the README and in `docs/DEPLOYMENT.md`.
+- Write the backend so it compiles and runs with its usual tools, with its schema SQL, configuration example and
+  start instructions (see "Project documentation"). You cannot run it here; if its build tool is available
+  (`mvn`, `node`), a quick compile / syntax check is welcome, but never let a failed dependency download stop you.
+- **JeecgBoot** (Java, Spring Boot, MyBatis-Plus; JeecgBoot 3.9 unless the user names a version): deliver a
+  JeecgBoot business module that the user copies into their JeecgBoot project:
+  - `server/jeecg-module-<slug>/` with `pom.xml` (parent `org.jeecgframework.boot:jeecg-boot-parent`, depends on
+    `jeecg-boot-base-core`), package `org.jeecg.modules.<slug>` with `entity/`, `mapper/` (+ `mapper/xml/`),
+    `service/` + `service/impl/`, `controller/`, following JeecgBoot's own code-generator style: entities with
+    `@TableName`, `@TableId(type = IdType.ASSIGN_ID)` string ids, the standard columns `create_by`, `create_time`,
+    `update_by`, `update_time`, `sys_org_code`, `@Excel` and `@Dict` where useful; `Mapper extends BaseMapper`;
+    `I<Name>Service extends IService` / `ServiceImpl`; controllers `extends JeecgController<Entity, IService>` under
+    `@RequestMapping("/<slug>/<entity>")` with `list` (QueryGenerator + Page), `add`, `edit`, `delete`,
+    `deleteBatch`, `queryById`, `exportXls`, `importExcel`, returning `Result<T>`, with `@AutoLog` and
+    `@Operation` / `@Tag` (springdoc), `@RequiresPermissions` on writes.
+  - `server/sql/<slug>.sql`: `CREATE TABLE` for every entity (utf8mb4, comments in the user's language) and the
+    `sys_permission` menu rows (one menu per page plus button permissions) so the pages appear in JeecgBoot's menu.
+  - When the user wants JeecgBoot's admin UI too, add `server/jeecgboot-vue3/` pages (`<Name>List.vue`,
+    `components/<Name>Modal.vue`, `<Name>.api.ts`, `<Name>.data.ts`) in JeecgBoot's Vue3 code-generator style.
+  - The front end calls it with JeecgBoot's conventions: header `X-Access-Token`, responses
+    `{success, message, code, result}`, lists as `result.records` / `result.total`, login via `/sys/login`.
+  - `docs/DEPLOYMENT.md`: add the module to the JeecgBoot `pom.xml` / `jeecg-system-start`, run the SQL, restart,
+    assign the menu to a role, then point the app at the JeecgBoot address.
+
 ## Project documentation (every app, new or revised)
 The source zip goes to people who will develop, host and hand over the app. Besides `README.md`, always ship a
 `docs/` folder, written in the request's language (file names stay English), kept true to the code:
