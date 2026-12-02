@@ -60,6 +60,7 @@ sys.path.insert(0, str(SCRIPTS))
 import publish  # noqa: E402  (file names, icon extraction, labels: the same as a normal run)
 
 UUID = re.compile(r"^[0-9a-f-]{36}$")
+ALLOWED_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5"}
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 FILE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,160}$")
 MAX_UPLOAD = 30 * 1024 * 1024
@@ -243,6 +244,7 @@ class Session:
         self.origin = os.environ.get("ORIGIN", "").rstrip("/")
         self.run_id = os.environ.get("GITHUB_RUN_ID", "")
         self.model = os.environ.get("CLAUDE_MODEL", "")
+        self.round_model = ""  # the model the Worker picked for the round being worked on (empty = self.model)
         self.work = Path(os.environ.get("WORK_DIR", "work")).resolve()
         self.rounds = Path(os.environ.get("ROUNDS_DIR", "rounds")).resolve()
         self.logs = Path(os.environ.get("LOG_DIR", "session-logs")).resolve()
@@ -446,9 +448,12 @@ class Session:
         except (TypeError, ValueError):
             images = "0"
         parent = str(job.get("parent_id") or "")
+        # The Worker may move a round up to Opus (the app failed twice, or a hard request): allow-list as in the workflows.
+        picked = str(job.get("model") or "")
+        self.round_model = picked if picked in ALLOWED_MODELS else ""
         cb_env = {"CALLBACK_URL": self.api(f"/api/callback/{jid}"), "JOB_ID": jid, "IMAGE_COUNT": images}
         os.environ.update(cb_env)  # activity.py / fetch-images.sh / callback.sh read these
-        log(f"::group::round {jid} (v{version}, {plats_csv})")
+        log(f"::group::round {jid} (v{version}, {plats_csv}{', ' + self.round_model if self.round_model else ''})")
         rdir = self.logs / jid
         shutil.rmtree(rdir, ignore_errors=True)
         rdir.mkdir(parents=True)
@@ -504,8 +509,9 @@ class Session:
         cmd = ["claude", "-p", prompt]
         if self.claude_runs > 0:
             cmd.append("--continue")
-        if self.model:
-            cmd += ["--model", self.model]
+        model = self.round_model or self.model
+        if model:
+            cmd += ["--model", model]
         cmd += ["--dangerously-skip-permissions", "--max-turns", "300" if watch_activity else "120",
                 "--output-format", "stream-json", "--verbose"]
         env = child_env({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}, ai=True)
