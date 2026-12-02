@@ -999,7 +999,7 @@ jobs:
           timeout 300 sudo -E apt-get update -q -o Acquire::Retries=3
           date +%T
           timeout 900 sudo -E apt-get install -y -q --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
-            libreoffice-impress fonts-noto-cjk fonts-liberation poppler-utils pandoc
+            libreoffice-writer fonts-noto-cjk fonts-liberation poppler-utils pandoc
           date +%T; echo "::endgroup::"
           timeout 300 python3 -m pip install --quiet --break-system-packages python-docx python-pptx pillow matplotlib openpyxl
           soffice --version; date +%T
