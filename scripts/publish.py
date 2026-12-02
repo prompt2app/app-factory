@@ -85,6 +85,23 @@ def extract_icon(source_zip, slug, version):
     return None
 
 
+def collect_ppt(slug, version):
+    """PPT jobs (app_kind=ppt): the deck, its PDF and one JPG per slide (artifact bin-ppt, scripts/ppt-render.sh)."""
+    src = ARTIFACTS / "bin-ppt"
+    if not src.is_dir():
+        return []
+    found = []
+    for name, out, kind in (("deck.pptx", f"{slug}-{version}.pptx", "pptx"), ("deck.pdf", f"{slug}-{version}.pdf", "pdf")):
+        if (src / name).is_file():
+            shutil.copy2(src / name, OUT / out)
+            found.append({"name": out, "kind": kind, "platform": "", "size": (src / name).stat().st_size})
+    for i, f in enumerate(sorted(src.glob("slide-*.jpg"))[:40], 1):
+        out = f"{slug}-{version}-slide-{i:02d}.jpg"
+        shutil.copy2(f, OUT / out)
+        found.append({"name": out, "kind": "slide", "platform": "", "size": f.stat().st_size})
+    return found
+
+
 def platform_outcome(platform, result):
     if result == "skipped":
         return "skipped"
@@ -141,6 +158,11 @@ def main():
     icon = extract_icon(source, slug, version)
     if icon:
         files.append(icon)
+    deck = collect_ppt(slug, version)
+    if (ARTIFACTS / "bin-ppt").is_dir() and not any(f["kind"] == "pptx" for f in deck):
+        report({"status": "failed", "message": "PPT 文件没有生成成功"})
+        return 1
+    files.extend(deck)
 
     mode = os.environ.get("MODE", "")
     platform_status = {}

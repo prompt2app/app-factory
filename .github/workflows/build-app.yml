@@ -51,7 +51,7 @@ on:
       mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
       parent_id:   { description: "revise: job id (uuid) whose release holds the source to start from", required: false, type: string, default: "" }
       version:     { description: "revise: version to give the app (e.g. 1.1.0)", required: false, type: string, default: "" }
-      app_kind:    { description: "empty = an app; business = 业务系统 (front end + backend + database, see agent/CLAUDE.md); nocode = 零代码 (敲敲云, agent/NOCODE.md)", required: false, type: string, default: "" }
+      app_kind:    { description: "empty = an app; business = 业务系统 (front end + backend + database, see agent/CLAUDE.md); nocode = 零代码 (敲敲云, agent/NOCODE.md); ppt = PowerPoint 演示文稿 (agent/PPT.md)", required: false, type: string, default: "" }
 
 # Least privilege by default; only the publish job may write to the repository.
 permissions:
@@ -73,7 +73,7 @@ env:
 
 jobs:
   generate:
-    if: inputs.mode != 'rebuild' && inputs.app_kind != 'nocode'
+    if: inputs.mode != 'rebuild' && inputs.app_kind != 'nocode' && inputs.app_kind != 'ppt'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -696,6 +696,280 @@ jobs:
           PY
           scripts/callback.sh "$(cat "$RUNNER_TEMP/fail.json")"
 
+  # PPT (app_kind=ppt, agent/PPT.md): Claude Code writes build.py (python-pptx) that makes deck.pptx from the request,
+  # the uploaded documents and pictures, looking at every slide rendered by LibreOffice (scripts/ppt-render.sh).
+  # Nothing is compiled: the source zip is build.py + assets + deck.pptx; artifact "bin-ppt" holds the .pptx, the PDF
+  # and one JPG per slide for the page's preview. A revise run starts from the parent's source zip.
+  ppt:
+    if: inputs.app_kind == 'ppt' && inputs.mode != 'rebuild'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      refused: ${{ steps.refusal.outputs.refused }}
+      slug: ${{ steps.meta.outputs.slug }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker generation started
+        run: scripts/callback.sh "{\"status\":\"generating\",\"run_id\":\"$GITHUB_RUN_ID\"}"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Tools (LibreOffice, CJK fonts, python-pptx)
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          # man-db re-indexes after every package install (minutes): skip it.
+          echo 'set man-db/auto-update false' | sudo debconf-communicate >/dev/null 2>&1 || true
+          sudo rm -f /var/lib/man-db/auto-update
+          echo "::group::apt"; date +%T
+          timeout 300 sudo -E apt-get update -q -o Acquire::Retries=3
+          date +%T
+          timeout 900 sudo -E apt-get install -y -q --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+            libreoffice-impress fonts-noto-cjk fonts-liberation poppler-utils pandoc
+          date +%T; echo "::endgroup::"
+          timeout 300 python3 -m pip install --quiet --break-system-packages python-pptx pillow matplotlib openpyxl
+          soffice --version; date +%T
+          # 微软雅黑 / Arial are not on Linux: render them with Noto Sans CJK / Liberation Sans (metric-compatible).
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <fontconfig>
+            <alias><family>微软雅黑</family><prefer><family>Noto Sans CJK SC</family></prefer></alias>
+            <alias><family>Microsoft YaHei</family><prefer><family>Noto Sans CJK SC</family></prefer></alias>
+            <alias><family>PingFang SC</family><prefer><family>Noto Sans CJK SC</family></prefer></alias>
+            <alias><family>Arial</family><prefer><family>Liberation Sans</family></prefer></alias>
+          </fontconfig>
+          XML
+          fc-cache -f >/dev/null
+
+      - name: Prepare workspace
+        env:
+          REQUEST_B64: ${{ inputs.request_b64 }}
+          MODE: ${{ inputs.mode }}
+          PARENT_ID: ${{ inputs.parent_id }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work
+          if [ "$MODE" = "revise" ]; then
+            printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
+            printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad version"; exit 1; }
+            scripts/fetch-source.sh "$PARENT_ID" "$RUNNER_TEMP/parent.zip"
+            top=$(unzip -Z1 "$RUNNER_TEMP/parent.zip" | awk -F/ 'NR==1{print $1}')
+            printf '%s' "$top" | grep -Eq '^[a-z0-9-]{1,60}$' || { echo "::error::unexpected top folder in the parent source"; exit 1; }
+            unzip -q "$RUNNER_TEMP/parent.zip" -d "$RUNNER_TEMP/parent"
+            cp -R "$RUNNER_TEMP/parent/$top/." work/
+            {
+              printf '# 修改已有的 PPT（见 CLAUDE.md「修改已有的 PPT」）\n\n'
+              printf '工作目录里是上一版的 build.py、assets/、deck.pptx。按下面的要求修改，版本号是 %s。\n\n' "$VERSION"
+              printf '## 修改要求（现在做）\n\n'
+              printf '%s' "$REQUEST_B64" | base64 -d
+              printf '\n\n## 之前的需求（已经做完，仅供参考）\n\n'
+              if [ -f work/REQUEST.md ]; then head -c 6000 work/REQUEST.md || true; fi
+              printf '\n'
+            } > "$RUNNER_TEMP/REQUEST.md"
+            mv "$RUNNER_TEMP/REQUEST.md" work/REQUEST.md
+          else
+            printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
+          fi
+          cp work/REQUEST.md work/REQUEST.orig.md 2>/dev/null || true
+          cp agent/PPT.md work/CLAUDE.md
+          mkdir -p work/assets
+          scripts/fetch-images.sh work
+          if ls work/requirements/doc-* >/dev/null 2>&1 || ls work/ref-* >/dev/null 2>&1; then
+            {
+              printf '\n\n用户上传的材料（先逐个读完 / 看完；docx/pdf 旁边有同名 .md/.txt 文本版）：\n'
+              for f in work/requirements/* work/ref-*; do [ -e "$f" ] && printf -- '- %s\n' "${f#work/}"; done
+            } >> work/REQUEST.md
+            for f in work/requirements/doc-*; do
+              case "$f" in
+                *.docx) pandoc -f docx -t gfm --wrap=none "$f" -o "${f%.docx}.md" 2>/dev/null || true ;;
+                *.pdf) pdftotext -layout "$f" "${f%.pdf}.txt" 2>/dev/null || true ;;
+                *.pptx) python3 -c "import sys;from pptx import Presentation;p=Presentation(sys.argv[1]);print('\n\n'.join('## 第%d页\n'%(i+1)+'\n'.join(s.text_frame.text for s in sl.shapes if s.has_text_frame) for i,sl in enumerate(p.slides)))" "$f" > "${f%.pptx}.md" 2>/dev/null || true ;;
+              esac
+            done
+          fi
+
+      - name: Resolve model
+        id: model
+        run: |
+          case "$MODEL_INPUT" in
+            claude-sonnet-5-5|claude-opus-5-5) m="$MODEL_INPUT" ;;
+            "") m="$DEFAULT_MODEL" ;;
+            *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
+          esac
+          echo "model=$m" >> "$GITHUB_OUTPUT"
+
+      - name: Claude Code makes the deck
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          npm install -g @anthropic-ai/claude-code >/dev/null
+          export PPT_RENDER="$PWD/scripts/ppt-render.sh"
+          cd work
+          model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
+          task="Read CLAUDE.md and REQUEST.md (and every uploaded document and picture it lists), then make the PowerPoint deck exactly as CLAUDE.md requires: build.py, deck.pptx, assets/, app.json, README.md. Render it and look at every slide image, fix what is wrong, until every slide is clean."
+          if [ "$MODE" = "revise" ]; then
+            task="Read CLAUDE.md and REQUEST.md. build.py makes the existing deck: apply the change request to it, keep everything else, regenerate deck.pptx, render it and look at the slides, and update README.md and app.json (version from REQUEST.md)."
+          fi
+          rm -f ../agent.stop; touch ../agent.raw.log
+          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop "$PWD" & watcher=$!
+          claude -p "$task" \
+            "${model_args[@]}" \
+            --dangerously-skip-permissions --max-turns 300 \
+            --output-format stream-json --verbose > ../agent.raw.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
+          touch ../agent.stop; wait "$watcher" || true
+
+      - name: Report AI usage
+        if: always()
+        continue-on-error: true
+        run: |
+          body=$(python3 scripts/usage.py agent.raw.log || true)
+          if [ -n "$body" ]; then scripts/callback.sh "$body"; fi
+
+      - name: Refusal check
+        id: refusal
+        run: |
+          if [ -f work/REFUSED.md ]; then echo "refused=true" >> "$GITHUB_OUTPUT"; else echo "refused=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Report refusal
+        if: steps.refusal.outputs.refused == 'true'
+        run: |
+          body=$(python3 -c "import json;print(json.dumps({'status':'refused','message':open('work/REFUSED.md',encoding='utf-8').read()[:2000]},ensure_ascii=False))")
+          scripts/callback.sh "$body"
+
+      - name: Check the deck
+        id: verify1
+        if: steps.refusal.outputs.refused != 'true'
+        continue-on-error: true
+        run: python3 scripts/verify-ppt.py work 2>&1 | tee "$RUNNER_TEMP/verify1.log"; exit "${PIPESTATUS[0]}"
+
+      - name: Claude Code fixes what is wrong (one attempt)
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+        run: |
+          scripts/callback.sh '{"status":"generating","message":"检查发现还有问题，AI 正在修改。"}'
+          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
+            if [ -z "${!v:-}" ]; then unset "$v"; fi
+          done
+          export PPT_RENDER="$PWD/scripts/ppt-render.sh"
+          { echo "The final check failed. Fix these problems (see CLAUDE.md), without changing the requirements:"; echo; cat "$RUNNER_TEMP/verify1.log"; } > "$RUNNER_TEMP/fix.txt"
+          cd work
+          model_args=(); if [ -n "$CLAUDE_MODEL" ]; then model_args=(--model "$CLAUDE_MODEL"); fi
+          rm -f ../agent.stop
+          python3 ../scripts/activity.py watch ../agent.raw.log ../agent.stop "$PWD" & watcher=$!
+          claude -p "$(cat "$RUNNER_TEMP/fix.txt")" --continue "${model_args[@]}" --dangerously-skip-permissions --max-turns 100 \
+            --output-format stream-json --verbose >> ../agent.raw.log 2>&1 || echo "::warning::fix run exited with an error"
+          touch ../agent.stop; wait "$watcher" || true
+
+      - name: Report AI usage (with the fix run)
+        if: always() && steps.verify1.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          body=$(python3 scripts/usage.py agent.raw.log || true)
+          if [ -n "$body" ]; then scripts/callback.sh "$body"; fi
+
+      - name: Check again
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        run: python3 scripts/verify-ppt.py work
+
+      - name: Deck metadata
+        id: meta
+        if: steps.refusal.outputs.refused != 'true'
+        working-directory: work
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re
+          a = json.load(open("app.json", encoding="utf-8"))
+          slug = re.sub(r"[^a-z0-9-]", "", str(a.get("slug", "deck")).lower())[:60] or "deck"
+          print(f"slug={slug}")
+          PY
+
+      - name: Render the preview and package
+        if: steps.refusal.outputs.refused != 'true'
+        env:
+          SLUG: ${{ steps.meta.outputs.slug }}
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 - "${VERSION:-}" "$MODE" <<'PYV'
+          import json, sys
+          from pptx import Presentation
+          v, mode = sys.argv[1], sys.argv[2]
+          p = "work/app.json"
+          d = json.load(open(p, encoding="utf-8"))
+          if mode == "revise" and v:
+              d["version"] = v
+          d.setdefault("version", "1.0.0")
+          d["category"] = "PPT"
+          d["slides"] = len(Presentation("work/deck.pptx").slides)
+          json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PYV
+          mkdir -p bin-ppt
+          bash scripts/ppt-render.sh work/deck.pptx bin-ppt jpg 1600
+          cp work/deck.pptx bin-ppt/deck.pptx
+          # Uploads the agent did not copy into assets/ stay private; the agent's rules and scratch renders go too.
+          rm -f work/ref-* work/CLAUDE.md
+          rm -rf work/requirements work/_render work/__pycache__
+          [ -f work/REQUEST.orig.md ] && mv work/REQUEST.orig.md work/REQUEST.md
+          mv work "$SLUG"
+          zip -qr source.zip "$SLUG" -x '*/.DS_Store' '*/__pycache__/*'
+
+      - uses: actions/upload-artifact@v4
+        if: steps.refusal.outputs.refused != 'true'
+        with:
+          name: source
+          path: source.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: steps.refusal.outputs.refused != 'true'
+        with:
+          name: bin-ppt
+          path: bin-ppt
+          if-no-files-found: error
+
+      - name: Scrub the agent log
+        if: always() && inputs.image_count == '0'
+        run: if [ -f agent.raw.log ]; then python3 scripts/scrub-log.py agent.raw.log agent.log; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.image_count == '0'
+        with:
+          name: agent-log
+          path: agent.log
+          if-no-files-found: ignore
+
+      - name: Report failure
+        if: failure() && steps.refusal.outputs.refused != 'true'
+        run: |
+          python3 - <<'PY' > "$RUNNER_TEMP/fail.json"
+          import json, os
+          why = ""
+          try:
+              why = open(os.path.join(os.environ.get("RUNNER_TEMP", ""), "ppt-problems.txt"), encoding="utf-8").read().strip()
+          except OSError:
+              pass
+          if why:
+              msg = "AI 做好的 PPT 没有通过最后检查：" + why[:600] + "。可以重新生成；一直出现请点「提意见」告诉我们。"
+          else:
+              msg = "AI 制作 PPT 时中断了，没有完成。请稍后重新生成；一直失败请点「提意见」告诉我们。"
+          print(json.dumps({"status": "failed", "message": msg}, ensure_ascii=False))
+          PY
+          scripts/callback.sh "$(cat "$RUNNER_TEMP/fail.json")"
+
   # Rebuild mode only: the source of an earlier run, taken from its release, becomes the "source" artifact.
   prepare:
     if: inputs.mode == 'rebuild'
@@ -1137,16 +1411,16 @@ jobs:
 
   publish:
     # early-*: wait for them so they never race publish.py on creating the release.
-    needs: [generate, nocode, prepare, windows, macos, android, web, early-windows, early-macos, early-android, early-web]
+    needs: [generate, nocode, ppt, prepare, windows, macos, android, web, early-windows, early-macos, early-android, early-web]
     # !cancelled(): a run the user cancelled must not publish or send a misleading done callback.
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || (needs.nocode.result == 'success' && needs.nocode.outputs.refused != 'true') || needs.prepare.result == 'success') }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || (needs.nocode.result == 'success' && needs.nocode.outputs.refused != 'true') || (needs.ppt.result == 'success' && needs.ppt.outputs.refused != 'true') || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      SLUG: ${{ needs.generate.outputs.slug || needs.nocode.outputs.slug || needs.prepare.outputs.slug }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.nocode.outputs.slug || needs.ppt.outputs.slug || needs.prepare.outputs.slug }}
       PLATFORMS: ${{ inputs.platforms }}
       MODE: ${{ inputs.mode }}
       WINDOWS_RESULT: ${{ needs.windows.result }}

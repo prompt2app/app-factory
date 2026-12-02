@@ -236,7 +236,7 @@ def send(body):
 
 # ---- Live code ----
 
-LIVE_SKIP_TOP = {"CLAUDE.md", "REQUEST.md", "requirements", ".git", "node_modules", "dist"}
+LIVE_SKIP_TOP = {"CLAUDE.md", "REQUEST.md", "REQUEST.orig.md", "requirements", ".git", "node_modules", "dist", "_render"}
 LIVE_SKIP_DIR = {"node_modules", "target", "gen", "dist", "unpackage", ".git", ".vite", ".cache", "__pycache__"}
 LIVE_MAX_TEXT = 300_000
 LIVE_MAX_FILES = 3000
