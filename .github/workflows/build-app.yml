@@ -715,11 +715,20 @@ jobs:
         with: { node-version: 22 }
 
       - name: Tools (LibreOffice, CJK fonts, python-pptx)
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends libreoffice-impress fonts-noto-cjk fonts-noto-cjk-extra \
-            fonts-wqy-microhei fonts-liberation poppler-utils pandoc >/dev/null
-          python3 -m pip install --quiet --break-system-packages python-pptx pillow matplotlib openpyxl
+          # man-db re-indexes after every package install (minutes): skip it.
+          echo 'set man-db/auto-update false' | sudo debconf-communicate >/dev/null 2>&1 || true
+          sudo rm -f /var/lib/man-db/auto-update
+          echo "::group::apt"; date +%T
+          timeout 300 sudo -E apt-get update -q -o Acquire::Retries=3
+          date +%T
+          timeout 900 sudo -E apt-get install -y -q --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+            libreoffice-impress fonts-noto-cjk fonts-liberation poppler-utils pandoc
+          date +%T; echo "::endgroup::"
+          timeout 300 python3 -m pip install --quiet --break-system-packages python-pptx pillow matplotlib openpyxl
+          soffice --version; date +%T
           # 微软雅黑 / Arial are not on Linux: render them with Noto Sans CJK / Liberation Sans (metric-compatible).
           mkdir -p ~/.config/fontconfig
           cat > ~/.config/fontconfig/fonts.conf <<'XML'
