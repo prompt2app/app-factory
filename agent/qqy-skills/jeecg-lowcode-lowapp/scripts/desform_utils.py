@@ -1986,12 +1986,15 @@ def TABS(tab_labels=None, tab_type='border-card', position='top', active_name=No
         "className": "form-tabs", "icon": "icon-tab",
         "hideTitle": False, "hideLabel": True,
         "isContainer": True,
+        # 和设计器拖出来的 Tabs 一致。tabs 没有 isAutoGrid，表单渲染器（JmForm generateModel）会对它执行
+        # t.rules.map(...)：缺 rules 时打开表单报「Cannot read properties of undefined (reading 'map')」
+        "rules": [], "isSubItem": False, "modelType": "main",
         "key": key, "model": f"tabs_{key}",
         "panes": panes,
         "options": {
             "width": "100%", "activeName": active,
             "type": tab_type, "position": position,
-            "hidden": False,
+            "hidden": False, "hiddenOnAdd": True, "required": False, "fieldNote": "",
         },
     }
     return w, key, w["model"]
