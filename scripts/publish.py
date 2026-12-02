@@ -102,6 +102,24 @@ def collect_ppt(slug, version):
     return found
 
 
+def collect_doc(slug, version):
+    """Document jobs (app_kind=doc): the .docx, its PDF, the first pages as JPGs and CHANGES.md (artifact bin-doc)."""
+    src = ARTIFACTS / "bin-doc"
+    if not src.is_dir():
+        return []
+    found = []
+    for name, out, kind in (("doc.docx", f"{slug}-{version}.docx", "docx"), ("deck.pdf", f"{slug}-{version}.pdf", "pdf"),
+                            ("CHANGES.md", f"{slug}-{version}-changes.md", "changes")):
+        if (src / name).is_file():
+            shutil.copy2(src / name, OUT / out)
+            found.append({"name": out, "kind": kind, "platform": "", "size": (src / name).stat().st_size})
+    for i, f in enumerate(sorted(src.glob("slide-*.jpg"))[:40], 1):
+        out = f"{slug}-{version}-page-{i:02d}.jpg"
+        shutil.copy2(f, OUT / out)
+        found.append({"name": out, "kind": "slide", "platform": "", "size": f.stat().st_size})
+    return found
+
+
 def platform_outcome(platform, result):
     if result == "skipped":
         return "skipped"
@@ -163,6 +181,11 @@ def main():
         report({"status": "failed", "message": "PPT 文件没有生成成功"})
         return 1
     files.extend(deck)
+    doc = collect_doc(slug, version)
+    if (ARTIFACTS / "bin-doc").is_dir() and not any(f["kind"] == "docx" for f in doc):
+        report({"status": "failed", "message": "文档没有生成成功"})
+        return 1
+    files.extend(doc)
 
     mode = os.environ.get("MODE", "")
     platform_status = {}
