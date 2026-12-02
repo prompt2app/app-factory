@@ -1441,12 +1441,17 @@ jobs:
         with: { targets: "aarch64-linux-android,armv7-linux-androideabi" }
       # repo.maven.apache.org answers 429 to shared runner IPs. Put the Google-hosted Maven Central
       # mirror first in every repository list (init script) and cache ~/.gradle between builds.
+      # One cache a week, not one per run: ~1.2 GB each, and per-run keys filled the repository's 10 GB and pushed out
+      # the other caches (the ppt / doc .debs). The first successful build of a week saves it; the rest restore it.
+      - name: Week for the Gradle cache
+        id: gradleweek
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ github.run_id }}
+          key: gradle-${{ runner.os }}-w${{ steps.gradleweek.outputs.week }}
           restore-keys: gradle-${{ runner.os }}-
       - name: Gradle mirror init script
         run: |
