@@ -157,6 +157,8 @@ jobs:
             printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
           fi
           cp agent/CLAUDE.md work/CLAUDE.md
+          # Lessons the team adopted from real users' problems (自我优化), appended to the AI's rules.
+          scripts/fetch-lessons.sh work/CLAUDE.md app
           # Private reference images (no-op without any). Downloaded with per-request signatures.
           scripts/fetch-images.sh work
           # Requirement documents (work/requirements/doc-N.*): turned into plain text next to the original,
@@ -496,6 +498,7 @@ jobs:
           # Kept in the source zip as the original request (the next 修改 reads it as context).
           cp work/REQUEST.md work/REQUEST.orig.md 2>/dev/null || true
           cp agent/NOCODE.md work/CLAUDE.md
+          scripts/fetch-lessons.sh work/CLAUDE.md nocode
           mkdir -p work/qqy
           scripts/fetch-images.sh work
           if ls work/requirements/doc-* >/dev/null 2>&1 || ls work/ref-* >/dev/null 2>&1; then
