@@ -4,7 +4,7 @@
 # normally downloads next to nothing.
 #
 # The runner's mirror can be very slow (2026-12-02: two PPT runs sat 15 minutes on fonts-noto-cjk and failed before
-# the AI started). So the download gets 4 minutes; then one more try against archive.ubuntu.com, keeping what was
+# the AI started). So the download gets 2 minutes (a normal one takes under 30 s; on 2026-12-02 the stall came back at 12:14 UTC); then one more try against archive.ubuntu.com, keeping what was
 # already downloaded. Only the download is under the short timeout: dpkg is never killed halfway.
 set -euo pipefail
 [ $# -gt 0 ] || { echo "usage: $0 package..." >&2; exit 2; }
@@ -23,7 +23,7 @@ fetch() { # $1 = seconds for the download
   timeout 120 "${apt[@]}" update && timeout "$1" "${apt[@]}" install -y --download-only --no-install-recommends "${@:2}"
 }
 date +%T
-if ! fetch "${OFFICE_FETCH_TIMEOUT:-240}" "$@"; then
+if ! fetch "${OFFICE_FETCH_TIMEOUT:-120}" "$@"; then
   echo "::warning::apt download slow or failing on the runner's mirror; trying archive.ubuntu.com"
   sudo sed -i 's#mirror+file:/etc/apt/apt-mirrors.txt#http://archive.ubuntu.com/ubuntu/#g' \
     /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
