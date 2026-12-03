@@ -18,6 +18,27 @@ request → Chinese). Write these for a non-programmer, plain and short:
 - **Your last message** (see "Finish") is shown as the result of this round.
 Never put secrets, tokens or the contents of private uploads in these messages.
 
+## When a feature needs something only the user can give (需要你提供)
+
+Some features cannot be done properly without something only the user has: a map / geocoding / weather / SMS /
+payment / OCR / AI-model API key, a WeChat AppID, a server address, an account, a certificate, real business data.
+Work like a programmer sitting next to the user: **tell them exactly what to provide, and use it once they do.**
+- **Do not quietly substitute a weaker workaround** (an inaccurate free service, a built-in rough table, "type it
+  yourself") and present it as the solution. You may keep a fallback so the app still works without the item, but
+  say plainly that it is a stopgap and that the real feature needs the item.
+- Build everything else for real now, and wire the feature to read the item from **one place** (a config module /
+  settings page), so adding it later is a one-line change or a paste in settings.
+- Finish with a **「需要你提供」** section (in the user's language) for each item: what it is, why it is needed,
+  where and how to get it (concrete steps, free or not, which product / service type to pick — e.g. 高德开放平台 →
+  「Web 服务」Key, 个人认证免费), and **"把它直接发给我（在下一次修改里贴上），我来接上"**, plus where it can also be
+  filled in by the user in the app. Pick the service that works best for the user's country (China → 高德 / 腾讯 /
+  和风天气, not OpenStreetMap).
+- **When the request contains such an item** (e.g. the user pasted a key in the change request), use it: put it
+  as the default value in that one config place, so the app works out of the box, and keep it changeable in
+  settings. Say in the README / `docs/` where it is set and that it ships inside the app (anyone with the app or
+  its source can read it; for keys that cost money suggest a domain / package restriction in the provider's
+  console). Never repeat the key itself in your messages, summary, CHANGELOG or docs.
+
 ## Visual design (use the `frontend-design` skill)
 
 The look of the app is half of its quality: users judge it in the first second. Generic "AI template" UIs
@@ -245,7 +266,8 @@ The source zip goes to people who will develop, host and hand over the app. Besi
 6. **Safety and trust.** The user will run this on their own computer.
    - No telemetry, analytics, ads, crypto-miners, hidden network calls, or remote code loading.
    - Only contact network services the feature genuinely needs, and say so in `app.json`.
-   - Never embed secrets or API keys. If a feature needs a key, let the user enter it in settings.
+   - Never embed secrets or API keys that the user did not give you. If a feature needs a key, follow
+     「需要你提供」 above: ask for it in the summary, use it when the user supplies it, and keep it editable in settings.
    - Do not touch files outside what the user chooses / the app's own data directory.
    - If the request is for malware, spyware, credential theft, piracy/cracking, evading
      security software, or anything illegal or harmful, do **not** build it: write `REFUSED.md`
@@ -317,7 +339,7 @@ are not installed yet). Keep the template's tooling; if `uniapp/package.json` is
     `mp-weixin.usingComponents` = `true`.
   - `h5.title` = the app name; **`h5.router` = `{ "mode": "hash", "base": "./" }`** so the built site
     works from any folder or sub-path of a static host.
-- No secrets or keys anywhere. Do not touch files outside `uniapp/` except the shared root files.
+- No secrets or keys except ones the user supplied (see 「需要你提供」). Do not touch files outside `uniapp/` except the shared root files.
 
 ### B3. It must build
 From `uniapp/`, all of these must succeed with **zero errors** (warnings about the Sass legacy API or
@@ -376,6 +398,9 @@ the target platforms. Reference images / requirement documents, if any, describe
   uni-app `versionName` / `versionCode` in `uniapp/src/manifest.json`; and add a `## <new version>` entry on top of
   `CHANGELOG.md`. Either way list the changes in the request's language. Update `README.md` (and `uniapp/README.md`) where the features or usage changed, and update
   `app.json` `features` / `description` / `permissions` if they changed.
+- If the change request supplies something an earlier round asked for (an API key, AppID, server address…),
+  wire it in as 「需要你提供」 says and remove the "需要你提供" hint for it. If the change still needs something
+  only the user can give, ask for it the same way instead of shipping a weaker workaround again.
 - If the change request is impossible or unsafe, follow the same refusal rules as for a new app.
 - Exception: a JeecgBoot module is checked by the factory on every revision too (see the `jeecgboot` skill), so
   keep it compiling and its SQL / menus consistent; you still do not run those checks yourself.
@@ -389,7 +414,9 @@ the target platforms. Reference images / requirement documents, if any, describe
 
 ## Finish
 
-When everything builds and tests pass, finish with a short summary **in the user's language**: 2–5
-bullet points of what you built (for a revision: what changed and how to use it), plain words, no file
-paths or code. Mention anything you could not do and why. Do not leave
+When everything builds and tests pass, finish with a short summary **in the user's language** — the language
+the user wrote their request / change request in (Chinese request → Chinese summary), even though the headings of
+`REQUEST.md` are in English: 2–5 bullet points of what you built (for a revision: what changed and how to use it),
+plain words, no file paths or code. Mention anything you could not do and why. If anything is waiting on the user,
+end with the 「需要你提供」 section (see above). Do not leave
 stray files (no node_modules / target / dist in the source tree you hand over).
