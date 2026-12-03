@@ -126,6 +126,17 @@ def platform_outcome(platform, result):
     return "ok" if result == "success" else "failed"
 
 
+def collect_web_preview(slug, version):
+    """Tauri apps: the front end built for the browser (artifact bin-webpreview, job webpreview). Shown in the /app/
+    page's online preview only (the Worker keeps it out of the download lists); no platform status."""
+    found = []
+    for src in sorted((ARTIFACTS / "bin-webpreview").glob("*-web-preview.zip"))[:1]:
+        name = f"{slug}-{version}-web-preview.zip"
+        shutil.copy2(src, OUT / name)
+        found.append({"name": name, "kind": "web-preview", "platform": "", "size": src.stat().st_size})
+    return found
+
+
 def collect(platform, slug, version):
     """Copies the platform's installers into OUT under friendly names."""
     found = []
@@ -186,6 +197,7 @@ def main():
         report({"status": "failed", "message": "文档没有生成成功"})
         return 1
     files.extend(doc)
+    files.extend(collect_web_preview(slug, version))
 
     mode = os.environ.get("MODE", "")
     platform_status = {}

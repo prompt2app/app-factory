@@ -711,6 +711,19 @@ class Session:
                         states["h5"] = "failed"
                 else:
                     states["h5"] = "failed"
+        # Tauri app without an H5 site: its front end built for the browser, for the online preview (no platform status).
+        if h5_ok and "h5" not in plats and any(p in DESKTOP for p in plats) and (self.work / "package.json").exists():
+            zname = f"{slug}-{version}-web-preview.zip"
+            try:
+                r = subprocess.run(["bash", str(SCRIPTS / "web-preview.sh"), str(self.work), slug, str(rdir / zname)],
+                                   cwd=str(self.work), capture_output=True, text=True, timeout=BUILD_TIMEOUT,
+                                   env=child_env({"CI": "1"}, ai=True))
+                if r.returncode == 0 and (rdir / zname).exists():
+                    files.append({"name": zname, "kind": "web-preview", "platform": "", "size": (rdir / zname).stat().st_size})
+                elif r.returncode != 3:
+                    log("::warning::web preview build failed\n" + (r.stdout + r.stderr)[-2000:])
+            except (OSError, subprocess.TimeoutExpired) as err:
+                log(f"::warning::web preview build failed: {err}")
         for p in publish.PLATFORM_ORDER:
             if p in plats and p != "h5":
                 states[p] = "unbuilt"  # installers and the mini-program wait for 打包

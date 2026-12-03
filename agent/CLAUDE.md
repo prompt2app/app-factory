@@ -222,6 +222,12 @@ The source zip goes to people who will develop, host and hand over the app. Besi
      `-clipboard-manager`, `-global-shortcut`, `-store`, `-sql`, `-http`, `-opener`, `-os`,
      `-autostart`, …) and declare the matching permissions in `src-tauri/capabilities/`.
    - Persist user data properly (plugin-store / SQLite in the app data dir), never only in memory.
+   - **The front end also runs in a plain browser.** The website shows it as the app's online preview (the factory
+     builds it with `vite build --base ./` and serves it under a sub-path, outside Tauri). So: call Tauri only
+     through `isTauri()` from `@tauri-apps/api/core` (commands, plugins, window APIs) and give the browser a working
+     fallback — e.g. `localStorage` instead of plugin-store / SQLite, `<input type="file">` / a download link instead
+     of the dialog and fs plugins, or a short 「这个功能需要安装桌面版 / 手机版」 note where nothing can stand in. The UI
+     must never crash or stay blank in a browser. Use relative asset paths and a hash router (or no router).
 3. **Quality bar:**
    - Polished, consistent UI that fits the app's purpose; works at 800×600 and on a phone screen;
      light and dark mode; keyboard accessible; clear empty states and error messages.
