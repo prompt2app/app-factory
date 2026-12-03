@@ -58,6 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import publish  # noqa: E402  (file names, icon extraction, labels: the same as a normal run)
+import memory  # noqa: E402  (AI 对话记忆: the app's Claude Code conversation, kept between machines)
 
 UUID = re.compile(r"^[0-9a-f-]{36}$")
 ALLOWED_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5"}
@@ -251,6 +252,8 @@ class Session:
         started = os.environ.get("JOB_STARTED", "")
         self.started = int(started) if started.isdigit() else int(time.time())
         self.claude_runs = 0  # Claude Code runs that left a conversation: --continue from the second run on
+        self.memory_tried = False  # the app's stored conversation was asked for (once, before the first Claude run)
+        self.claude_ran = False  # Claude Code ran in the current round: its conversation is saved after the round
         self.installed = {}  # dir -> hash of package.json the installed node_modules belong to
         self.cancel = threading.Event()
         self.proc_lock = threading.Lock()
@@ -461,6 +464,7 @@ class Session:
         stop = threading.Event()
         watcher = threading.Thread(target=self.watch_alive, args=(jid, stop), daemon=True)
         watcher.start()
+        self.claude_ran = False
         try:
             self.callback(jid, {"status": "generating", "run_id": self.run_id})
             if not SEMVER.match(version):
@@ -499,10 +503,35 @@ class Session:
             stop.set()
             watcher.join(timeout=20)
             self.cancel.clear()
+            if self.claude_ran:
+                self.save_memory(jid)
             log("::endgroup::")
 
+    def restore_memory(self, jid):
+        """Before the session's first Claude run: the app's conversation from earlier machines, if any."""
+        self.memory_tried = True
+        got = memory.restore(jid, str(self.work))
+        log(f"memory: {got}")
+        if got in ("restored", "stale"):
+            self.claude_runs = 1  # continue it
+            if got == "stale":
+                self.reset_note = ("Note: this conversation continues on a new machine, and the files are an earlier "
+                                   "version than the one your last messages produced (that change was rolled back or the "
+                                   "user went back to an older version). Edits you remember making may not be on disk: "
+                                   "re-read the files you need before editing them.\n\n")
+
+    def save_memory(self, jid):
+        try:
+            log(f"memory: {memory.save(jid, str(self.work))}")
+        except Exception as err:  # noqa: BLE001 - never fails a round
+            log(f"::warning::memory save crashed: {err!r}")
+
     def claude(self, prompt, raw_log, timeout, watch_activity):
-        """One Claude Code run in work/ (stream-json appended to raw_log). --continue from the session's second run."""
+        """One Claude Code run in work/ (stream-json appended to raw_log). --continue from the session's second run
+        (or from the first, when the app's conversation was restored from an earlier machine)."""
+        if self.claude_runs == 0 and not self.memory_tried:
+            self.restore_memory(os.environ.get("JOB_ID", ""))
+        self.claude_ran = True
         if self.claude_runs > 0 and self.reset_note:
             prompt = self.reset_note + prompt
         self.reset_note = ""
