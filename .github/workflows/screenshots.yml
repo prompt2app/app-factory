@@ -60,7 +60,6 @@ jobs:
           top=$(find "$RUNNER_TEMP/src" -mindepth 1 -maxdepth 1 -type d | head -1)
           test -f "$top/app.json" || { echo "no app.json in the source zip"; exit 1; }
           mv "$top" ws/app
-          echo "PREFIX=${SOURCE_ASSET%-source.zip}" >> "$GITHUB_ENV"
 
       - uses: pnpm/action-setup@v4
         with: { version: 10 }
@@ -165,12 +164,12 @@ jobs:
           [[ "$CALLBACK_URL" =~ ^https://[A-Za-z0-9.-]+/api/callback/[0-9a-f-]{36}$ ]] || { echo "bad callback url"; exit 1; }
           prefix="${SOURCE_ASSET%-source.zip}"
           [[ "$prefix" =~ ^[A-Za-z0-9._-]{1,150}$ ]] || exit 1
-          body=$(PREFIX="$prefix" python3 - <<'EOF'
+          body=$(SHOT_PREFIX="$prefix" python3 - <<'EOF'
           import json, os, pathlib, shutil
           d = pathlib.Path("shots"); out = pathlib.Path("upload"); out.mkdir()
           files = []
           for item in json.loads((d / "shots.json").read_text("utf-8")):
-              name = f"{os.environ['PREFIX']}-{item['file']}"
+              name = f"{os.environ["SHOT_PREFIX"]}-{item['file']}"
               shutil.copy2(d / item["file"], out / name)
               files.append({"name": name, "kind": "screenshot", "platform": "", "size": (out / name).stat().st_size, "caption": item["caption"]})
           print(json.dumps({"screenshots": files}, ensure_ascii=False))
