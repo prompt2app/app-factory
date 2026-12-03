@@ -106,13 +106,15 @@ jobs:
             if [ -z "${!v:-}" ]; then unset "$v"; fi
           done
           npm install -g @anthropic-ai/claude-code >/dev/null
+          CLAUDE_BIN=$(command -v claude || echo "$(npm prefix -g)/bin/claude")
+          echo "claude: $CLAUDE_BIN"; "$CLAUDE_BIN" --version || { echo "PATH=$PATH"; ls -la "$(npm prefix -g)/bin" || true; exit 1; }
           node scripts/serve-static.mjs ws/site 4173 > "$RUNNER_TEMP/serve.log" 2>&1 &
           sleep 1
           curl -sf -o /dev/null http://127.0.0.1:4173/ || { echo "site does not load"; cat "$RUNNER_TEMP/serve.log"; exit 1; }
           cp agent/SCREENSHOTS.md ws/CLAUDE.md
           mkdir -p ws/shots
           cd ws
-          claude -p "Read CLAUDE.md and do what it says: take the screenshots of this app (VIEWPORT=$VIEWPORT)." \
+          "$CLAUDE_BIN" -p "Read CLAUDE.md and do what it says: take the screenshots of this app (VIEWPORT=$VIEWPORT)." \
             --model "$CLAUDE_MODEL" --dangerously-skip-permissions --max-turns 60 \
             --output-format stream-json --verbose > "$RUNNER_TEMP/agent.raw.log" 2>&1 || echo "::warning::claude exited with an error"
           python3 ../scripts/scrub-log.py "$RUNNER_TEMP/agent.raw.log" | tail -c 3000 || true
