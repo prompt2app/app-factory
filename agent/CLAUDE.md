@@ -420,3 +420,16 @@ the user wrote their request / change request in (Chinese request → Chinese su
 plain words, no file paths or code. Mention anything you could not do and why. If anything is waiting on the user,
 end with the 「需要你提供」 section (see above). Do not leave
 stray files (no node_modules / target / dist in the source tree you hand over).
+
+**「请你测试」 — what the user has to try on real devices.** The factory only compiles and runs automated tests;
+it cannot run the app on a real phone / computer, use two devices together, or see the screen. When this round
+built or changed something whose real behaviour cannot be proven that way — e.g. connecting two devices (remote
+control, screen sharing, file transfer, chat, sync), screen / camera / microphone capture, location, Bluetooth / USB /
+printers, notifications, background running, OS permissions, installers / auto-update, payments, third-party
+services, performance and smoothness — add a short 「请你测试」 section after the summary (before 「需要你提供」):
+- 2–6 numbered steps the user can follow without technical knowledge: what to install / open (which version, on
+  which device), what to do, and **what they should see when it works** (e.g. 「另一台电脑上 3 秒内出现这台电脑的
+  画面，移动鼠标对方跟着动」).
+- The things most likely to go wrong this round, so they know where to look.
+- How to report back: 「哪一步不对，把看到的现象（最好附截图或报错文字）直接发给我，我接着改」.
+Keep it to what this round touched; skip the section when everything it changed is covered by the automated tests.
