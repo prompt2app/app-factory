@@ -249,6 +249,11 @@ jobs:
           echo "model=$m" >> "$GITHUB_OUTPUT"
           echo "Using model: $m"
 
+      - name: Pillow for pictures
+        # The AI resizes generated pictures ($GEN_IMAGE) and draws an icon itself when generation fails.
+        continue-on-error: true
+        run: timeout 120 python3 -m pip install --quiet --break-system-packages pillow
+
       - name: Claude Code builds the app
         env:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
