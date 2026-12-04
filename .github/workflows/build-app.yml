@@ -36,7 +36,9 @@
 #             ANDROID_KEYSTORE_B64 + ANDROID_KEYSTORE_PASSWORD (optional; without them each build gets a
 #             throwaway key, so later versions of an app cannot upgrade earlier installs)
 # Model:      per job: input `model` (allow-list below). Otherwise repo variable CLAUDE_MODEL,
-#             otherwise claude-sonnet-5-5. Only the two ids in the allow-list are accepted.
+#             otherwise claude-sonnet-5-5. Only the ids in the allow-list are accepted. gpt-* models run the same
+#             Claude Code agent against GPT_BASE_URL / GPT_AUTH_TOKEN (scripts/ai-env.sh); the Worker's FACTORY_ENGINE
+#             decides which one a job gets.
 # Variables:  CLAUDE_MODEL (optional default override)
 name: build-app
 run-name: "app ${{ inputs.job_id }}${{ inputs.mode == 'rebuild' && ' rebuild' || '' }}"
@@ -49,7 +51,7 @@ on:
       platforms:   { description: "comma list of: windows,macos,android,h5,weixin", required: true, type: string, default: "windows,macos,android" }
       image_count: { description: "number of private uploads (reference images + requirement documents) to fetch from the Worker (0-5)", required: false, type: string, default: "0" }
       callback_url: { description: "Worker callback URL for this job", required: true, type: string }
-      model:       { description: "optional: claude-sonnet-5-5 (default) or claude-opus-5-5 (high quality)", required: false, type: string, default: "" }
+      model:       { description: "optional: claude-sonnet-5-5 (default), claude-opus-5-5, gpt-6.2-sol or gpt-6.2-astra", required: false, type: string, default: "" }
       mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
       parent_id:   { description: "revise: job id (uuid) whose release holds the source to start from", required: false, type: string, default: "" }
       version:     { description: "revise: version to give the app (e.g. 1.1.0)", required: false, type: string, default: "" }
@@ -242,7 +244,7 @@ jobs:
         run: |
           # Allow-list: anything else is ignored so a bad input cannot pick an arbitrary model.
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5) m="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$MODEL_INPUT" ;;
             "") m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
           esac
@@ -259,14 +261,14 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
           MODE: ${{ inputs.mode }}
         run: |
           # Empty secrets must be unset, not exported as "": the CLI would use them as-is.
-          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
-            if [ -z "${!v:-}" ]; then unset "$v"; fi
-          done
+          source "$GITHUB_WORKSPACE/scripts/ai-env.sh"  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           npm install -g @anthropic-ai/claude-code >/dev/null
           scripts/install-skills.sh  # frontend-design etc. as user skills (~/.claude/skills)
           cd work
@@ -342,13 +344,13 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
         run: |
           scripts/callback.sh '{"status":"generating","message":"第一次检查没有全部通过，AI 正在修复。"}'
-          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
-            if [ -z "${!v:-}" ]; then unset "$v"; fi
-          done
+          source "$GITHUB_WORKSPACE/scripts/ai-env.sh"  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           {
             echo "The verification gates failed. Fix the project so that every gate in CLAUDE.md passes."
             echo "Do not change the requirements. Here is the output of the failing gate:"
@@ -547,7 +549,7 @@ jobs:
         id: model
         run: |
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5) m="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$MODEL_INPUT" ;;
             "") m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
           esac
@@ -558,13 +560,13 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
           MODE: ${{ inputs.mode }}
         run: |
-          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
-            if [ -z "${!v:-}" ]; then unset "$v"; fi
-          done
+          source "$GITHUB_WORKSPACE/scripts/ai-env.sh"  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           npm install -g @anthropic-ai/claude-code >/dev/null
           python3 -m pip install --quiet --break-system-packages requests
           mkdir -p ~/.claude/skills
@@ -616,13 +618,13 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
         run: |
           scripts/callback.sh '{"status":"generating","message":"检查发现还缺一些东西，AI 正在补齐。"}'
-          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
-            if [ -z "${!v:-}" ]; then unset "$v"; fi
-          done
+          source "$GITHUB_WORKSPACE/scripts/ai-env.sh"  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           export JEECG_LOWCODE_WORKDIR="$PWD/work/qqy" SKILLS="$HOME/.claude/skills" PYTHONPATH="$PWD/scripts/pyua"
           { echo "The final check failed. Fix these problems (see CLAUDE.md), without changing the requirements:"; echo; cat "$RUNNER_TEMP/verify1.log"; } > "$RUNNER_TEMP/fix.txt"
           cd work
@@ -829,7 +831,7 @@ jobs:
         id: model
         run: |
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5) m="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$MODEL_INPUT" ;;
             "") m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
           esac
@@ -840,13 +842,13 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
           MODE: ${{ inputs.mode }}
         run: |
-          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
-            if [ -z "${!v:-}" ]; then unset "$v"; fi
-          done
+          source "$GITHUB_WORKSPACE/scripts/ai-env.sh"  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           npm install -g @anthropic-ai/claude-code >/dev/null
           export PPT_RENDER="$PWD/scripts/ppt-render.sh"
           cd work
@@ -893,13 +895,13 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
         run: |
           scripts/callback.sh '{"status":"generating","message":"检查发现还有问题，AI 正在修改。"}'
-          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
-            if [ -z "${!v:-}" ]; then unset "$v"; fi
-          done
+          source "$GITHUB_WORKSPACE/scripts/ai-env.sh"  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           export PPT_RENDER="$PWD/scripts/ppt-render.sh"
           { echo "The final check failed. Fix these problems (see CLAUDE.md), without changing the requirements:"; echo; cat "$RUNNER_TEMP/verify1.log"; } > "$RUNNER_TEMP/fix.txt"
           cd work
@@ -1118,7 +1120,7 @@ jobs:
         id: model
         run: |
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5) m="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$MODEL_INPUT" ;;
             "") m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
           esac
@@ -1129,13 +1131,13 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
           MODE: ${{ inputs.mode }}
         run: |
-          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
-            if [ -z "${!v:-}" ]; then unset "$v"; fi
-          done
+          source "$GITHUB_WORKSPACE/scripts/ai-env.sh"  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           npm install -g @anthropic-ai/claude-code >/dev/null
           export DOC_RENDER="$PWD/scripts/ppt-render.sh"
           cd work
@@ -1182,13 +1184,13 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
         run: |
           scripts/callback.sh '{"status":"generating","message":"检查发现还有问题，AI 正在修改。"}'
-          for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
-            if [ -z "${!v:-}" ]; then unset "$v"; fi
-          done
+          source "$GITHUB_WORKSPACE/scripts/ai-env.sh"  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           export DOC_RENDER="$PWD/scripts/ppt-render.sh"
           { echo "The final check failed. Fix these problems (see CLAUDE.md), without changing the requirements:"; echo; cat "$RUNNER_TEMP/verify1.log"; } > "$RUNNER_TEMP/fix.txt"
           cd work

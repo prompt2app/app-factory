@@ -61,7 +61,7 @@ import publish  # noqa: E402  (file names, icon extraction, labels: the same as 
 import memory  # noqa: E402  (AI 对话记忆: the app's Claude Code conversation, kept between machines)
 
 UUID = re.compile(r"^[0-9a-f-]{36}$")
-ALLOWED_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5"}
+ALLOWED_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"}
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 FILE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,160}$")
 MAX_UPLOAD = 30 * 1024 * 1024
@@ -184,13 +184,24 @@ def upload_file(origin, job_id, path, tries=4):
 # ---------------------------------------------------------------- helpers
 
 
-def child_env(extra=None, ai=False):
-    """Environment for child processes. AI-written code (Claude Code, npm scripts) never sees CALLBACK_SECRET."""
+def child_env(extra=None, ai=False, model=None):
+    """Environment for child processes. AI-written code (Claude Code, npm scripts) never sees CALLBACK_SECRET.
+    model: the Claude Code run's model; a gpt-* model points it at GPT_BASE_URL / GPT_AUTH_TOKEN (as scripts/ai-env.sh
+    does in build-app.yml). GPT_* themselves never reach a child."""
     env = dict(os.environ)
+    gpt_url, gpt_token = env.pop("GPT_BASE_URL", ""), env.pop("GPT_AUTH_TOKEN", "")
     if ai:
         env.pop("CALLBACK_SECRET", None)
         env.pop("GH_TOKEN", None)
         env.pop("GITHUB_TOKEN", None)
+    if ai and str(model or "").startswith("gpt-"):
+        if not gpt_url or not gpt_token:
+            log(f"::error::model {model} needs the secrets GPT_BASE_URL and GPT_AUTH_TOKEN")
+        env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"] = gpt_url, gpt_token
+        env.pop("ANTHROPIC_API_KEY", None)
+        for v in ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                  "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL"):
+            env[v] = model
     for v in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"):
         if not env.get(v):
             env.pop(v, None)  # empty secrets must be unset, not "": the CLI would use them as-is
@@ -245,6 +256,7 @@ class Session:
         self.origin = os.environ.get("ORIGIN", "").rstrip("/")
         self.run_id = os.environ.get("GITHUB_RUN_ID", "")
         self.model = os.environ.get("CLAUDE_MODEL", "")
+        self.last_engine = ""  # engine of the last Claude Code run (memory.engine_of)
         self.round_model = ""  # the model the Worker picked for the round being worked on (empty = self.model)
         self.work = Path(os.environ.get("WORK_DIR", "work")).resolve()
         self.rounds = Path(os.environ.get("ROUNDS_DIR", "rounds")).resolve()
@@ -510,7 +522,7 @@ class Session:
     def restore_memory(self, jid):
         """Before the session's first Claude run: the app's conversation from earlier machines, if any."""
         self.memory_tried = True
-        got = memory.restore(jid, str(self.work))
+        got = memory.restore(jid, str(self.work), self.round_model or self.model)
         log(f"memory: {got}")
         if got in ("restored", "stale"):
             self.claude_runs = 1  # continue it
@@ -545,15 +557,23 @@ class Session:
         if self.claude_runs > 0 and self.reset_note:
             prompt = self.reset_note + prompt
         self.reset_note = ""
+        model = self.round_model or self.model
+        # Claude and GPT (gpt-* models, scripts/ai-env.sh) never continue each other's conversation.
+        engine = memory.engine_of(model)
+        if self.claude_runs > 0 and self.last_engine and engine != self.last_engine:
+            log(f"engine changed ({self.last_engine} -> {engine}): new conversation")
+            self.claude_runs = 0
+            prompt = ("Note: this is a new conversation (the AI service changed). Read README.md, CHANGELOG.md and the "
+                      "files you need before editing.\n\n") + prompt
+        self.last_engine = engine
         cmd = ["claude", "-p", prompt]
         if self.claude_runs > 0:
             cmd.append("--continue")
-        model = self.round_model or self.model
         if model:
             cmd += ["--model", model]
         cmd += ["--dangerously-skip-permissions", "--max-turns", "300" if watch_activity else "120",
                 "--output-format", "stream-json", "--verbose"]
-        env = child_env({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **self.gen_image_env()}, ai=True)
+        env = child_env({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **self.gen_image_env()}, ai=True, model=model)
         stopfile = raw_log.parent / "agent.stop"
         stopfile.unlink(missing_ok=True)
         raw_log.touch()

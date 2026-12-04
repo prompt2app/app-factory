@@ -15,7 +15,8 @@
 # Windows / macOS / Android installers and the mini-program are not built here: 打包 (build-app.yml rebuild) does that.
 # Contract with the Worker: docs/superpowers/specs/2026-11-30-dev-session-design.md (prompt2app repository).
 #
-# Secrets: ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY and CALLBACK_SECRET, as in build-app.yml.
+# Secrets: ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY, GPT_BASE_URL / GPT_AUTH_TOKEN (gpt-* models)
+# and CALLBACK_SECRET, as in build-app.yml.
 # Variables: CLAUDE_MODEL (optional default model).
 name: dev-session
 run-name: "session ${{ inputs.session_id }}"
@@ -27,6 +28,7 @@ on:
       head_id:    { description: "job id (uuid) of the version to start from", required: true, type: string }
       platforms:  { description: "comma list of: windows,macos,android,h5,weixin", required: true, type: string, default: "h5" }
       origin:     { description: "Worker origin, e.g. https://prompt2app.dev", required: true, type: string }
+      model:      { description: "optional default model (allow-list as in build-app.yml); empty = repo variable CLAUDE_MODEL", required: false, type: string, default: "" }
 
 # Least privilege by default; only the publish job may write to the repository.
 permissions:
@@ -156,11 +158,11 @@ jobs:
       - name: Resolve model
         id: model
         env:
-          DEFAULT_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
+          DEFAULT_MODEL: ${{ inputs.model || vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
         run: |
           # Allow-list, as in build-app.yml.
           case "$DEFAULT_MODEL" in
-            claude-sonnet-5-5|claude-opus-5-5) m="$DEFAULT_MODEL" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$DEFAULT_MODEL' is not allowed, using claude-sonnet-5-5"; m=claude-sonnet-5-5 ;;
           esac
           echo "model=$m" >> "$GITHUB_OUTPUT"
@@ -172,6 +174,8 @@ jobs:
           ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
           ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
           WORK_DIR: work
           ROUNDS_DIR: rounds

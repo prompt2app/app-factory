@@ -92,8 +92,35 @@ def request(method, path, body=None, tries=3):
     return status, hdrs, data
 
 
-def restore(job_id, work):
-    """Puts the app's stored conversation back for runs in `work`. Returns "restored", "stale" or "none"."""
+def engine_of(model):
+    """"gpt" for the OpenAI models (scripts/ai-env.sh), else "claude". A conversation never continues across the two:
+    each side's thinking blocks are signed for its own service and would be rejected by the other."""
+    return "gpt" if str(model or "").startswith("gpt-") else "claude"
+
+
+def conversation_engine(path):
+    """Engine of the last assistant message in a Claude Code conversation file, or None when there is none."""
+    last = None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"assistant"' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                model = (ev.get("message") or {}).get("model") if ev.get("type") == "assistant" else None
+                if model and model != "<synthetic>":
+                    last = model
+    except OSError:
+        return None
+    return engine_of(last) if last else None
+
+
+def restore(job_id, work, model=None):
+    """Puts the app's stored conversation back for runs in `work`. Returns "restored", "stale" or "none".
+    `model` (default $CLAUDE_MODEL): a conversation of the other engine (Claude vs GPT) is not restored."""
     if not UUID.match(job_id or "") or not origin() or not os.environ.get("CALLBACK_SECRET"):
         return "none"
     status, headers, data = request("GET", f"/api/factory/jobs/{job_id}/memory")
@@ -121,6 +148,12 @@ def restore(job_id, work):
             if not any(m.name.endswith(".jsonl") and "/" not in m.name for m in members):
                 return "none"
             tar.extractall(tmp, members=members, filter="data")
+        want_engine = engine_of(model if model is not None else os.environ.get("CLAUDE_MODEL", ""))
+        convs = [p for p in tmp.glob("*.jsonl") if UUID.match(p.stem)]
+        had = {conversation_engine(p) for p in convs} - {None}
+        if had and want_engine not in had:
+            log(f"memory: the stored conversation is from {'/'.join(sorted(had))}, this run uses {want_engine}: not restored")
+            return "none"
         dest.mkdir(parents=True, exist_ok=True)
         for p in tmp.iterdir():
             target = dest / p.name
