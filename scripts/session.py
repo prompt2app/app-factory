@@ -526,6 +526,16 @@ class Session:
         except Exception as err:  # noqa: BLE001 - never fails a round
             log(f"::warning::memory save crashed: {err!r}")
 
+    def gen_image_env(self):
+        """生成图片 for the AI ($GEN_IMAGE, agent/CLAUDE.md "Pictures"): instead of CALLBACK_SECRET it gets a token that
+        the Worker accepts only for generating pictures for this round's job (HMAC of "gen-image:<job id>")."""
+        jid = os.environ.get("JOB_ID", "")
+        secret = os.environ.get("CALLBACK_SECRET", "")
+        if not jid or not secret:
+            return {}
+        token = hmac.new(secret.encode(), f"gen-image:{jid}".encode(), hashlib.sha256).hexdigest()
+        return {"GEN_IMAGE": str(SCRIPTS / "gen-image.sh"), "GEN_IMAGE_TOKEN": token}
+
     def claude(self, prompt, raw_log, timeout, watch_activity):
         """One Claude Code run in work/ (stream-json appended to raw_log). --continue from the session's second run
         (or from the first, when the app's conversation was restored from an earlier machine)."""
@@ -543,7 +553,7 @@ class Session:
             cmd += ["--model", model]
         cmd += ["--dangerously-skip-permissions", "--max-turns", "300" if watch_activity else "120",
                 "--output-format", "stream-json", "--verbose"]
-        env = child_env({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}, ai=True)
+        env = child_env({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **self.gen_image_env()}, ai=True)
         stopfile = raw_log.parent / "agent.stop"
         stopfile.unlink(missing_ok=True)
         raw_log.touch()
