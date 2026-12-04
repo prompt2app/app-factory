@@ -72,6 +72,8 @@ env:
   DEFAULT_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
   CALLBACK_URL: ${{ inputs.callback_url }}
   CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+  # 生成图片 for the AI (app icon, illustrations, PPT pictures): signed call to the Worker, which holds the key.
+  GEN_IMAGE: ${{ github.workspace }}/scripts/gen-image.sh
 
 jobs:
   generate:
