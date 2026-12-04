@@ -26,7 +26,8 @@
 #   "unbuilt". The user packages them later with 打包 (rebuild mode), which compiles and reports build errors.
 #   Exception: the H5 website IS built (cheap Linux job) so the /app/ page can show the change in its online preview.
 #   Tauri apps without an H5 site get a web preview instead (job webpreview: the Vite front end built for the
-#   browser, <slug>-web-preview.zip, file kind "web-preview"); new apps get it too.
+#   browser, <slug>-web-preview.zip, file kind "web-preview"); new apps get it too. Mini-program-only apps get the
+#   same kind from the web job (uni-app built for H5, scripts/uniapp-preview.sh).
 #
 # Every status update goes to the Worker through scripts/callback.sh (HMAC-signed).
 #
@@ -1560,13 +1561,16 @@ jobs:
 
   web:
     needs: [generate, prepare]
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && (contains(format(',{0},', inputs.platforms), ',h5,') || (inputs.mode != 'revise' && contains(format(',{0},', inputs.platforms), ',weixin,'))) }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || needs.prepare.result == 'success') && (contains(format(',{0},', inputs.platforms), ',h5,') || (contains(format(',{0},', inputs.platforms), ',weixin,') && (inputs.mode != 'revise' || !(contains(format(',{0},', inputs.platforms), ',windows,') || contains(format(',{0},', inputs.platforms), ',macos,') || contains(format(',{0},', inputs.platforms), ',android,'))))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       SLUG: ${{ needs.generate.outputs.slug || needs.prepare.outputs.slug }}
       # Revise (修改) builds only the H5 website, for the online preview; the mini-program waits for 打包.
-      PLATFORMS: ${{ inputs.mode == 'revise' && 'h5' || inputs.platforms }}
+      PLATFORMS: ${{ inputs.mode == 'revise' && (contains(format(',{0},', inputs.platforms), ',h5,') && 'h5' || 'none') || inputs.platforms }}
+      # Mini-program only (no H5 site, no Tauri app whose webpreview job covers it): the H5 build as a web preview,
+      # so the /app/ page can still show it (scripts/uniapp-preview.sh). New apps and 修改, not 打包.
+      UNIAPP_PREVIEW: ${{ inputs.mode != 'rebuild' && contains(format(',{0},', inputs.platforms), ',weixin,') && !contains(format(',{0},', inputs.platforms), ',h5,') && !contains(format(',{0},', inputs.platforms), ',windows,') && !contains(format(',{0},', inputs.platforms), ',macos,') && !contains(format(',{0},', inputs.platforms), ',android,') }}
     steps:
       - uses: actions/checkout@v4
       - name: Tell the Worker the web builds started
@@ -1615,6 +1619,13 @@ jobs:
             "2. AppID 填你自己的小程序 AppID（mp.weixin.qq.com 注册）；不填则用游客模式，只能在电脑上预览。" \
             "3. 预览、上传，然后到小程序后台提交审核、发布。" > "$RUNNER_TEMP/wx/README.txt"
           (cd "$RUNNER_TEMP/wx" && zip -qr -X "$GITHUB_WORKSPACE/out-weixin/${SLUG}-weixin-miniprogram.zip" . -x '*/.DS_Store')
+      - name: Build the web preview (mini-program only)
+        if: env.UNIAPP_PREVIEW == 'true' && steps.install.outcome == 'success'
+        continue-on-error: true
+        working-directory: app/uniapp
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out-webpreview"
+          bash ../../scripts/uniapp-preview.sh "$PWD" "$SLUG" "$GITHUB_WORKSPACE/out-webpreview/${SLUG}-web-preview.zip"
 
       - name: Report failed builds
         if: ${{ !cancelled() }}
@@ -1634,6 +1645,8 @@ jobs:
         with: { name: bin-h5, path: out-h5/*, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         with: { name: bin-weixin, path: out-weixin/*, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: bin-webpreview, path: out-webpreview/*, if-no-files-found: ignore }
 
   webpreview:
     # Tauri apps (windows / macos / android) have no H5 site: their Vite front end is built for the browser as

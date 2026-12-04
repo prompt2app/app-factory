@@ -754,6 +754,24 @@ class Session:
                     log("::warning::web preview build failed\n" + (r.stdout + r.stderr)[-2000:])
             except (OSError, subprocess.TimeoutExpired) as err:
                 log(f"::warning::web preview build failed: {err}")
+        # Mini-program only: the uni-app built for H5, for the online preview. Never fails the round.
+        if h5_ok and "weixin" in plats and "h5" not in plats and not any(p in DESKTOP for p in plats) \
+                and (self.work / "uniapp" / "package.json").exists():
+            zname = f"{slug}-{version}-web-preview.zip"
+            d = self.work / "uniapp"
+            try:
+                if self.ensure_deps(d, ["npm", "install", "--no-audit", "--no-fund"]):
+                    r = subprocess.run(["bash", str(SCRIPTS / "uniapp-preview.sh"), str(d), slug, str(rdir / zname)],
+                                       cwd=str(d), capture_output=True, text=True, timeout=BUILD_TIMEOUT,
+                                       env=child_env({"CI": "1"}, ai=True))
+                    if r.returncode == 0 and (rdir / zname).exists():
+                        files.append({"name": zname, "kind": "web-preview", "platform": "", "size": (rdir / zname).stat().st_size})
+                    elif r.returncode != 3:
+                        log("::warning::mini-program web preview build failed\n" + (r.stdout + r.stderr)[-2000:])
+                else:
+                    log("::warning::mini-program web preview: npm install failed")
+            except (OSError, subprocess.TimeoutExpired) as err:
+                log(f"::warning::mini-program web preview build failed: {err}")
         for p in publish.PLATFORM_ORDER:
             if p in plats and p != "h5":
                 states[p] = "unbuilt"  # installers and the mini-program wait for 打包
