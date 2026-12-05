@@ -1,14 +1,15 @@
 # Sourced by every step that runs Claude Code: points it at the right AI service for the model in $CLAUDE_MODEL.
 #
 #   claude-*  Anthropic or its gateway: secrets ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN (or ANTHROPIC_API_KEY).
-#   gpt-*     OpenAI models through a gateway that speaks Anthropic's /v1/messages (sub2api "messages dispatch"):
-#             secrets GPT_BASE_URL + GPT_AUTH_TOKEN. Claude Code itself stays the agent; every model it would pick on
-#             its own (haiku for small jobs, subagents) is the same GPT model, so no request asks for a claude-* name.
+#   gpt-* / deepseek-*  GPT / DeepSeek models through a gateway that speaks Anthropic's /v1/messages (sub2api
+#             "messages dispatch"): secrets GPT_BASE_URL + GPT_AUTH_TOKEN. Claude Code itself stays the agent; every
+#             model it would pick on its own (haiku for small jobs, subagents) is the same model, so no request asks
+#             for a claude-* name.
 #
 # Which one a job uses is decided by the prompt2app Worker (FACTORY_ENGINE) through the `model` input.
 # Empty secrets are unset, not exported as "": the CLI would use them as-is.
 case "${CLAUDE_MODEL:-}" in
-  gpt-*)
+  gpt-*|deepseek-*)
     if [ -z "${GPT_BASE_URL:-}" ] || [ -z "${GPT_AUTH_TOKEN:-}" ]; then
       echo "::error::model $CLAUDE_MODEL needs the secrets GPT_BASE_URL and GPT_AUTH_TOKEN"
     fi
