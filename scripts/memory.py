@@ -93,9 +93,10 @@ def request(method, path, body=None, tries=3):
 
 
 def engine_of(model):
-    """"gpt" for the OpenAI models (scripts/ai-env.sh), else "claude". A conversation never continues across the two:
-    each side's thinking blocks are signed for its own service and would be rejected by the other."""
-    return "gpt" if str(model or "").startswith("gpt-") else "claude"
+    """"gpt" for the gateway models (gpt-* / deepseek-*, scripts/ai-env.sh), else "claude". A conversation never
+    continues across the two: each side's thinking blocks are signed for its own service and would be rejected by the
+    other."""
+    return "gpt" if str(model or "").startswith(("gpt-", "deepseek-")) else "claude"
 
 
 def conversation_engine(path):

@@ -61,7 +61,8 @@ import publish  # noqa: E402  (file names, icon extraction, labels: the same as 
 import memory  # noqa: E402  (AI 对话记忆: the app's Claude Code conversation, kept between machines)
 
 UUID = re.compile(r"^[0-9a-f-]{36}$")
-ALLOWED_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol"}
+ALLOWED_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol",
+                  "deepseek-flash", "deepseek-v4-pro"}
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 FILE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,160}$")
 MAX_UPLOAD = 30 * 1024 * 1024
@@ -186,15 +187,15 @@ def upload_file(origin, job_id, path, tries=4):
 
 def child_env(extra=None, ai=False, model=None):
     """Environment for child processes. AI-written code (Claude Code, npm scripts) never sees CALLBACK_SECRET.
-    model: the Claude Code run's model; a gpt-* model points it at GPT_BASE_URL / GPT_AUTH_TOKEN (as scripts/ai-env.sh
-    does in build-app.yml). GPT_* themselves never reach a child."""
+    model: the Claude Code run's model; a gpt-* / deepseek-* model points it at GPT_BASE_URL / GPT_AUTH_TOKEN (as
+    scripts/ai-env.sh does in build-app.yml). GPT_* themselves never reach a child."""
     env = dict(os.environ)
     gpt_url, gpt_token = env.pop("GPT_BASE_URL", ""), env.pop("GPT_AUTH_TOKEN", "")
     if ai:
         env.pop("CALLBACK_SECRET", None)
         env.pop("GH_TOKEN", None)
         env.pop("GITHUB_TOKEN", None)
-    if ai and str(model or "").startswith("gpt-"):
+    if ai and str(model or "").startswith(("gpt-", "deepseek-")):
         if not gpt_url or not gpt_token:
             log(f"::error::model {model} needs the secrets GPT_BASE_URL and GPT_AUTH_TOKEN")
         env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"] = gpt_url, gpt_token
@@ -558,7 +559,7 @@ class Session:
             prompt = self.reset_note + prompt
         self.reset_note = ""
         model = self.round_model or self.model
-        # Claude and GPT (gpt-* models, scripts/ai-env.sh) never continue each other's conversation.
+        # Claude and the gateway models (gpt-* / deepseek-*, scripts/ai-env.sh) never continue each other's conversation.
         engine = memory.engine_of(model)
         if self.claude_runs > 0 and self.last_engine and engine != self.last_engine:
             log(f"engine changed ({self.last_engine} -> {engine}): new conversation")

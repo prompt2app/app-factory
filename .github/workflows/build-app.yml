@@ -37,9 +37,9 @@
 #             ANDROID_KEYSTORE_B64 + ANDROID_KEYSTORE_PASSWORD (optional; without them each build gets a
 #             throwaway key, so later versions of an app cannot upgrade earlier installs)
 # Model:      per job: input `model` (allow-list below). Otherwise repo variable CLAUDE_MODEL,
-#             otherwise claude-sonnet-5-5. Only the ids in the allow-list are accepted. gpt-* models run the same
-#             Claude Code agent against GPT_BASE_URL / GPT_AUTH_TOKEN (scripts/ai-env.sh); the Worker's FACTORY_ENGINE
-#             decides which one a job gets.
+#             otherwise claude-sonnet-5-5. Only the ids in the allow-list are accepted. gpt-* / deepseek-* models
+#             run the same Claude Code agent against GPT_BASE_URL / GPT_AUTH_TOKEN (scripts/ai-env.sh); the Worker's
+#             FACTORY_ENGINE and FACTORY model vars decide which one a job gets.
 # Variables:  CLAUDE_MODEL (optional default override)
 name: build-app
 run-name: "app ${{ inputs.job_id }}${{ inputs.mode == 'rebuild' && ' rebuild' || '' }}"
@@ -52,7 +52,7 @@ on:
       platforms:   { description: "comma list of: windows,macos,android,h5,weixin", required: true, type: string, default: "windows,macos,android" }
       image_count: { description: "number of private uploads (reference images + requirement documents) to fetch from the Worker (0-5)", required: false, type: string, default: "0" }
       callback_url: { description: "Worker callback URL for this job", required: true, type: string }
-      model:       { description: "optional: claude-sonnet-5-5 (default), claude-opus-5-5, gpt-6.2-sol or gpt-6.2-astra", required: false, type: string, default: "" }
+      model:       { description: "optional: claude-sonnet-5-5 (default), claude-opus-5-5, gpt-6.2-sol, gpt-6.2-astra, deepseek-flash or deepseek-v4-pro", required: false, type: string, default: "" }
       mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
       parent_id:   { description: "revise: job id (uuid) whose release holds the source to start from", required: false, type: string, default: "" }
       version:     { description: "revise: version to give the app (e.g. 1.1.0)", required: false, type: string, default: "" }
@@ -245,7 +245,7 @@ jobs:
         run: |
           # Allow-list: anything else is ignored so a bad input cannot pick an arbitrary model.
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) m="$MODEL_INPUT" ;;
             "") m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
           esac
@@ -550,7 +550,7 @@ jobs:
         id: model
         run: |
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) m="$MODEL_INPUT" ;;
             "") m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
           esac
@@ -832,7 +832,7 @@ jobs:
         id: model
         run: |
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) m="$MODEL_INPUT" ;;
             "") m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
           esac
@@ -1121,7 +1121,7 @@ jobs:
         id: model
         run: |
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol) m="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) m="$MODEL_INPUT" ;;
             "") m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$MODEL_INPUT' is not allowed, using default"; m="$DEFAULT_MODEL" ;;
           esac
