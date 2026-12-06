@@ -298,8 +298,8 @@ jobs:
             --dangerously-skip-permissions --max-turns "$max_turns" \
             --output-format stream-json --verbose > ../agent.raw.log 2>&1 || echo "::warning::claude exited with an error; verification decides the outcome"
           touch ../agent.stop; wait "$watcher" || true
-          # Only show the log tail when there are no private reference images; always scrub long strings.
-          if [ "${IMAGE_COUNT:-0}" = "0" ]; then python3 ../scripts/scrub-log.py ../agent.raw.log | tail -c 2000 || true; fi
+          # The agent log is not printed or attached (2026-12-06): this repository is public and the log holds
+          # the user's request and code. It stays on the runner for usage.py / memory.
 
       # AI usage so far (scripts/usage.py), before any final status: a run past the free daily count is charged by it.
       - name: Report AI usage
@@ -463,19 +463,6 @@ jobs:
           name: source
           path: source.zip
           if-no-files-found: error
-
-      # The agent log goes to the public repository's run page. With private reference images the agent
-      # may describe or echo them, so no log is attached then; otherwise long strings are scrubbed first.
-      - name: Scrub the agent log
-        if: always() && inputs.image_count == '0'
-        run: if [ -f agent.raw.log ]; then python3 scripts/scrub-log.py agent.raw.log agent.log; fi
-
-      - uses: actions/upload-artifact@v4
-        if: always() && inputs.image_count == '0'
-        with:
-          name: agent-log
-          path: agent.log
-          if-no-files-found: ignore
 
       - name: Report failure
         if: failure() && steps.refusal.outputs.refused != 'true'
@@ -702,17 +689,6 @@ jobs:
           name: source
           path: source.zip
           if-no-files-found: error
-
-      - name: Scrub the agent log
-        if: always() && inputs.image_count == '0'
-        run: if [ -f agent.raw.log ]; then python3 scripts/scrub-log.py agent.raw.log agent.log; fi
-
-      - uses: actions/upload-artifact@v4
-        if: always() && inputs.image_count == '0'
-        with:
-          name: agent-log
-          path: agent.log
-          if-no-files-found: ignore
 
       - name: Report failure
         if: failure() && steps.refusal.outputs.refused != 'true'
@@ -991,17 +967,6 @@ jobs:
           path: bin-ppt
           if-no-files-found: error
 
-      - name: Scrub the agent log
-        if: always() && inputs.image_count == '0'
-        run: if [ -f agent.raw.log ]; then python3 scripts/scrub-log.py agent.raw.log agent.log; fi
-
-      - uses: actions/upload-artifact@v4
-        if: always() && inputs.image_count == '0'
-        with:
-          name: agent-log
-          path: agent.log
-          if-no-files-found: ignore
-
       - name: Report failure
         if: failure() && steps.refusal.outputs.refused != 'true'
         run: |
@@ -1278,17 +1243,6 @@ jobs:
           name: bin-doc
           path: bin-doc
           if-no-files-found: error
-
-      - name: Scrub the agent log
-        if: always() && inputs.image_count == '0'
-        run: if [ -f agent.raw.log ]; then python3 scripts/scrub-log.py agent.raw.log agent.log; fi
-
-      - uses: actions/upload-artifact@v4
-        if: always() && inputs.image_count == '0'
-        with:
-          name: agent-log
-          path: agent.log
-          if-no-files-found: ignore
 
       - name: Report failure
         if: failure() && steps.refusal.outputs.refused != 'true'

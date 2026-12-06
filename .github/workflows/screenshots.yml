@@ -122,7 +122,6 @@ jobs:
           "$CLAUDE_BIN" -p "Read CLAUDE.md and do what it says: take the screenshots of this app (VIEWPORT=$VIEWPORT)." \
             --model "$CLAUDE_MODEL" --dangerously-skip-permissions --max-turns 60 \
             --output-format stream-json --verbose > "$RUNNER_TEMP/agent.raw.log" 2>&1 || echo "::warning::claude exited with an error"
-          python3 ../scripts/scrub-log.py "$RUNNER_TEMP/agent.raw.log" | tail -c 3000 || true
 
       - name: Check the screenshots
         run: |

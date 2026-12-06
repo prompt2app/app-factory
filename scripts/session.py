@@ -819,8 +819,7 @@ class Session:
 
         self.jeecg_ref()
         self.claude(TASK, raw_log, CLAUDE_TIMEOUT, watch_activity=True)
-        if images == "0":
-            log(tail_scrubbed(raw_log))
+        # The agent log is not printed (2026-12-06): this repository is public and it holds the user's request and code.
         self.report_usage(jid, raw_log)
 
         if (self.work / "REFUSED.md").exists():
@@ -958,11 +957,6 @@ class Session:
             if failures > 20:
                 return "lost"
             time.sleep(min(30, 2 ** min(failures, 5)))
-
-
-def tail_scrubbed(raw_log):
-    out = subprocess.run([sys.executable, str(SCRIPTS / "scrub-log.py"), str(raw_log)], capture_output=True, text=True)
-    return out.stdout[-2000:]
 
 
 def check_env():
