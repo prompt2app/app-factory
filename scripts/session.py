@@ -60,6 +60,7 @@ SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import publish  # noqa: E402  (file names, icon extraction, labels: the same as a normal run)
 import memory  # noqa: E402  (AI 对话记忆: the app's Claude Code conversation, kept between machines)
+import ai_error  # noqa: E402  (the AI service refused / did not answer: move to the next model)
 
 UUID = re.compile(r"^[0-9a-f-]{36}$")
 # 修改 rounds stop after this many AI steps (repo variable REVISE_MAX_TURNS): some revises ran 300 steps over a long
@@ -268,6 +269,8 @@ class Session:
         self.model = os.environ.get("CLAUDE_MODEL", "")
         self.last_engine = ""  # engine of the last Claude Code run (memory.engine_of)
         self.round_model = ""  # the model the Worker picked for the round being worked on (empty = self.model)
+        self.round_fallbacks = []  # the next models to try when the AI service fails (src/engine.js in the Worker)
+        self.failed_models = set()  # models whose service failed in this session: not tried again
         self.work = Path(os.environ.get("WORK_DIR", "work")).resolve()
         self.rounds = Path(os.environ.get("ROUNDS_DIR", "rounds")).resolve()
         self.logs = Path(os.environ.get("LOG_DIR", "session-logs")).resolve()
@@ -477,6 +480,11 @@ class Session:
         # The Worker may move a round up to Opus (the app failed twice, or a hard request): allow-list as in the workflows.
         picked = str(job.get("model") or "")
         self.round_model = picked if picked in ALLOWED_MODELS else ""
+        fb = job.get("fallback_models") if isinstance(job.get("fallback_models"), list) else []
+        self.round_fallbacks = [m for m in fb if m in ALLOWED_MODELS and m != self.round_model][:3]
+        if self.round_model in self.failed_models and self.round_fallbacks:
+            log(f"{self.round_model} failed earlier in this session: starting on {self.round_fallbacks[0]}")
+            self.round_model = self.round_fallbacks.pop(0)
         cb_env = {"CALLBACK_URL": self.api(f"/api/callback/{jid}"), "JOB_ID": jid, "IMAGE_COUNT": images}
         os.environ.update(cb_env)  # activity.py / fetch-images.sh / callback.sh read these
         log(f"::group::round {jid} (v{version}, {plats_csv}{', ' + self.round_model if self.round_model else ''})")
@@ -567,6 +575,34 @@ class Session:
         return {"GEN_IMAGE": str(SCRIPTS / "gen-image.sh"), "GEN_IMAGE_TOKEN": token}
 
     def claude(self, prompt, raw_log, timeout, watch_activity):
+        """claude_once, moved to the round's next model (fresh conversation) while the AI service fails."""
+        switched = False
+        while True:
+            raw_log.touch()
+            start = raw_log.stat().st_size
+            self.claude_once(prompt, raw_log, timeout, watch_activity)
+            model = self.round_model or self.model
+            err = ai_error.check(str(raw_log), start)
+            if not err:
+                if switched and model:
+                    self.callback(os.environ.get("JOB_ID", ""), {"ai_model": model})
+                return
+            log(f"::warning::AI service failed on {model or 'default'}: {err}")
+            self.failed_models.add(model)
+            self.callback(os.environ.get("JOB_ID", ""), {"ai_error": {**err, "model": model}})
+            nxt = [m for m in self.round_fallbacks if m not in self.failed_models]
+            if not nxt:
+                return
+            self.round_fallbacks = [m for m in self.round_fallbacks if m != nxt[0]]
+            self.round_model = nxt[0]
+            switched = True
+            self.claude_runs = 0  # the other service cannot continue this conversation
+            self.last_engine = ""
+            prompt = ("Note: the AI service changed in the middle of this task, so this is a new conversation. Files may "
+                      "already be partly edited by the previous attempt: look at git status / git diff and the files you "
+                      "need before you go on.\n\n") + prompt
+
+    def claude_once(self, prompt, raw_log, timeout, watch_activity):
         """One Claude Code run in work/ (stream-json appended to raw_log). --continue from the session's second run
         (or from the first, when the app's conversation was restored from an earlier machine)."""
         if self.claude_runs == 0 and not self.memory_tried:
