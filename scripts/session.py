@@ -61,6 +61,12 @@ import publish  # noqa: E402  (file names, icon extraction, labels: the same as 
 import memory  # noqa: E402  (AI 对话记忆: the app's Claude Code conversation, kept between machines)
 
 UUID = re.compile(r"^[0-9a-f-]{36}$")
+# 修改 rounds stop after this many AI steps (repo variable REVISE_MAX_TURNS): some revises ran 300 steps over a long
+# context and used tens of millions of tokens (2026-12-06). The round still builds and saves what was done.
+REVISE_MAX_TURNS = int(os.environ.get("REVISE_MAX_TURNS") or 150)
+TURN_LIMIT_NOTE = "这次修改步骤太多，AI 做到上限先停下了，可能没有全部改完：请先看看效果，没改完的部分再发一条修改。"
+# Claude Code compacts the conversation on its own once the context passes this (scripts/ai-env.sh does the same).
+AUTO_COMPACT_WINDOW = os.environ.get("AUTO_COMPACT_WINDOW") or "150000"
 ALLOWED_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol",
                   "deepseek-flash", "deepseek-v4-pro"}
 SEMVER = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
@@ -195,6 +201,8 @@ def child_env(extra=None, ai=False, model=None):
         env.pop("CALLBACK_SECRET", None)
         env.pop("GH_TOKEN", None)
         env.pop("GITHUB_TOKEN", None)
+    if ai:
+        env.setdefault("CLAUDE_CODE_AUTO_COMPACT_WINDOW", AUTO_COMPACT_WINDOW)
     if ai and str(model or "").startswith(("gpt-", "deepseek-")):
         if not gpt_url or not gpt_token:
             log(f"::error::model {model} needs the secrets GPT_BASE_URL and GPT_AUTH_TOKEN")
@@ -267,6 +275,7 @@ class Session:
         self.claude_runs = 0  # Claude Code runs that left a conversation: --continue from the second run on
         self.memory_tried = False  # the app's stored conversation was asked for (once, before the first Claude run)
         self.claude_ran = False  # Claude Code ran in the current round: its conversation is saved after the round
+        self.turn_limited = False  # the current round's AI stopped at REVISE_MAX_TURNS
         self.installed = {}  # dir -> hash of package.json the installed node_modules belong to
         self.cancel = threading.Event()
         self.proc_lock = threading.Lock()
@@ -478,6 +487,7 @@ class Session:
         watcher = threading.Thread(target=self.watch_alive, args=(jid, stop), daemon=True)
         watcher.start()
         self.claude_ran = False
+        self.turn_limited = False
         try:
             self.callback(jid, {"status": "generating", "run_id": self.run_id})
             if not SEMVER.match(version):
@@ -517,6 +527,7 @@ class Session:
             watcher.join(timeout=20)
             self.cancel.clear()
             if self.claude_ran:
+                self.compact_memory()
                 self.save_memory(jid)
             log("::endgroup::")
 
@@ -532,6 +543,11 @@ class Session:
                                    "version than the one your last messages produced (that change was rolled back or the "
                                    "user went back to an older version). Edits you remember making may not be on disk: "
                                    "re-read the files you need before editing them.\n\n")
+
+    def compact_memory(self):
+        """/compact a long conversation before it is stored and continued (scripts/memory.py compact)."""
+        model = self.round_model or self.model
+        log(f"memory: {memory.compact(str(self.work), model, env=child_env(ai=True, model=model), timeout=300)}")
 
     def save_memory(self, jid):
         try:
@@ -572,7 +588,7 @@ class Session:
             cmd.append("--continue")
         if model:
             cmd += ["--model", model]
-        cmd += ["--dangerously-skip-permissions", "--max-turns", "300" if watch_activity else "120",
+        cmd += ["--dangerously-skip-permissions", "--max-turns", str(REVISE_MAX_TURNS) if watch_activity else "120",
                 "--output-format", "stream-json", "--verbose"]
         env = child_env({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **self.gen_image_env()}, ai=True, model=model)
         stopfile = raw_log.parent / "agent.stop"
@@ -594,12 +610,24 @@ class Session:
             self.count_run(raw_log, start)
             raise
         self.count_run(raw_log, start)
+        if watch_activity and self.hit_turn_limit(raw_log, start):
+            self.turn_limited = True
         if watcher:
             stopfile.touch()
             try:
                 watcher.wait(timeout=90)
             except subprocess.TimeoutExpired:
                 self.kill(watcher)
+
+    @staticmethod
+    def hit_turn_limit(raw_log, start):
+        """The run stopped at --max-turns (Claude Code's result event says error_max_turns)."""
+        try:
+            with open(raw_log, "rb") as f:
+                f.seek(start)
+                return b"error_max_turns" in f.read()
+        except OSError:
+            return False
 
     def count_run(self, raw_log, start):
         """A run counts once the agent said something: only then is there a conversation to --continue."""
@@ -847,7 +875,7 @@ class Session:
             raise Cancelled()
         failed = [p for p, s in states.items() if s == "failed"]
         unbuilt = [p for p, s in states.items() if s == "unbuilt"]
-        message = ""
+        message = TURN_LIMIT_NOTE if self.turn_limited else ""
         if unbuilt:
             message += "代码已更新，还没打包：" + "、".join(publish.LABELS.get(p, p) for p in unbuilt) + "。"
         if failed:

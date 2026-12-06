@@ -22,6 +22,9 @@ case "${CLAUDE_MODEL:-}" in
     ;;
 esac
 unset GPT_BASE_URL GPT_AUTH_TOKEN
+# Claude Code compacts the conversation on its own once the context passes this many tokens (2026-12-06): every AI step
+# re-reads the whole context, so letting it grow to the model's limit made long runs very expensive.
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${AUTO_COMPACT_WINDOW:-150000}"
 for v in ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; do
   if [ -z "${!v:-}" ]; then unset "$v"; fi
 done
