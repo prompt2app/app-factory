@@ -56,7 +56,7 @@ on:
       mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
       parent_id:   { description: "revise: job id (uuid) whose release holds the source to start from", required: false, type: string, default: "" }
       version:     { description: "revise: version to give the app (e.g. 1.1.0)", required: false, type: string, default: "" }
-      app_kind:    { description: "empty = an app; business = 业务系统 (front end + backend + database, see agent/CLAUDE.md); nocode = 零代码 (敲敲云, agent/NOCODE.md); ppt = PowerPoint 演示文稿 (agent/PPT.md); doc = 修改 / 撰写文档 (agent/DOC.md)", required: false, type: string, default: "" }
+      app_kind:    { description: "empty = an app; business = 业务系统 (front end + backend + database, see agent/CLAUDE.md); nocode = 零代码 (敲敲云, agent/NOCODE.md); ppt = PowerPoint 演示文稿 (agent/PPT.md); doc = 修改 / 撰写文档 (agent/DOC.md); video = AI生剧 short drama video (rules fetched from the Worker, scripts/fetch-pack.py)", required: false, type: string, default: "" }
 
 # Least privilege by default; only the publish job may write to the repository.
 permissions:
@@ -80,7 +80,7 @@ env:
 
 jobs:
   generate:
-    if: inputs.mode != 'rebuild' && inputs.app_kind != 'nocode' && inputs.app_kind != 'ppt' && inputs.app_kind != 'doc'
+    if: inputs.mode != 'rebuild' && inputs.app_kind != 'nocode' && inputs.app_kind != 'ppt' && inputs.app_kind != 'doc' && inputs.app_kind != 'video'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     outputs:
@@ -1287,6 +1287,570 @@ jobs:
           PY
           scripts/callback.sh "$(cat "$RUNNER_TEMP/fail.json")"
 
+  # AI生剧 (app_kind=video): Claude Code turns a story idea or script into a short drama video. The rules and helper
+  # scripts are NOT in this public repository: scripts/fetch-pack.py downloads them from the Worker into
+  # $RUNNER_TEMP/vpack (outside the workspace, never printed); the rules become work/CLAUDE.md for the run only.
+  # Pictures go through $GEN_IMAGE, AI clips through the Worker, voices through edge-tts, the cut through ffmpeg.
+  # scripts/leak-check.py removes anything copied from the rules before the workspace becomes the public source zip.
+  # Artifact "bin-video": final.mp4, poster.jpg, one JPG per shot's keyframe and script.md. A revise run starts from
+  # the parent's source zip (script, storyboard, characters, keyframes and AI clips are reused).
+  video:
+    if: inputs.app_kind == 'video' && inputs.mode != 'rebuild'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      refused: ${{ steps.refusal.outputs.refused }}
+      slug: ${{ steps.meta.outputs.slug }}
+    # No step of this job has CALLBACK_SECRET unless it names it (see "Lock the runner before the AI runs").
+    env:
+      CALLBACK_SECRET: ""
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tell the Worker generation started
+        env:
+          CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+        run: scripts/callback.sh "{\"status\":\"generating\",\"run_id\":\"$GITHUB_RUN_ID\"}"
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Week for the apt cache
+        id: debweek
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - name: Restore cached .debs
+        id: debcache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/apt-debs
+          key: office-debs-video-${{ steps.debweek.outputs.week }}
+          restore-keys: office-debs-video-
+      - name: Tools (ffmpeg, CJK fonts, edge-tts)
+        run: |
+          echo "::group::apt"
+          # poppler-utils / pandoc turn uploaded pdf / docx scripts into text.
+          scripts/office-tools.sh ffmpeg fonts-noto-cjk poppler-utils pandoc || { touch "$RUNNER_TEMP/tools-failed"; exit 1; }
+          echo "::endgroup::"
+          timeout 300 python3 -m pip install --quiet --break-system-packages edge-tts pillow || { touch "$RUNNER_TEMP/tools-failed"; exit 1; }
+          ffmpeg -hide_banner -version | head -1; date +%T
+          fc-cache -f >/dev/null
+      - name: Save cached .debs
+        if: steps.debcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ~/apt-debs
+          key: ${{ steps.debcache.outputs.cache-primary-key }}
+
+      - name: Prepare workspace
+        id: prep
+        env:
+          REQUEST_B64: ${{ inputs.request_b64 }}
+          MODE: ${{ inputs.mode }}
+          PARENT_ID: ${{ inputs.parent_id }}
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          # The job's env sets the key empty; this step runs before the AI and signs with it (fetch-source.sh on a
+          # revise, fetch-pack.py, fetch-images.sh).
+          CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+        run: |
+          mkdir -p work
+          if [ "$MODE" = "revise" ]; then
+            printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
+            printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad version"; exit 1; }
+            scripts/fetch-source.sh "$PARENT_ID" "$RUNNER_TEMP/parent.zip"
+            top=$(unzip -Z1 "$RUNNER_TEMP/parent.zip" | awk -F/ 'NR==1{print $1}')
+            printf '%s' "$top" | grep -Eq '^[a-z0-9-]{1,60}$' || { echo "::error::unexpected top folder in the parent source"; exit 1; }
+            unzip -q "$RUNNER_TEMP/parent.zip" -d "$RUNNER_TEMP/parent"
+            cp -R "$RUNNER_TEMP/parent/$top/." work/
+            {
+              printf '# 修改已有的短剧（见 CLAUDE.md 里修改已有短剧的部分）\n\n'
+              printf '工作目录里是上一版的 script.md、storyboard.json、characters/、keyframes/、clips/。按下面的要求修改，只重做改到的镜头，版本号是 %s。\n\n' "$VERSION"
+              printf '## 修改要求（现在做）\n\n'
+              printf '%s' "$REQUEST_B64" | base64 -d
+              printf '\n\n## 之前的需求（已经做完，仅供参考）\n\n'
+              if [ -f work/REQUEST.md ]; then head -c 6000 work/REQUEST.md || true; fi
+              printf '\n'
+            } > "$RUNNER_TEMP/REQUEST.md"
+            mv "$RUNNER_TEMP/REQUEST.md" work/REQUEST.md
+          else
+            printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
+          fi
+          cp work/REQUEST.md work/REQUEST.orig.md 2>/dev/null || true
+          # The private rules: outside the workspace, never printed; the AI reads them through $VIDEO_PACK.
+          python3 scripts/fetch-pack.py "$RUNNER_TEMP/vpack" video || { touch "$RUNNER_TEMP/pack-failed"; exit 1; }
+          echo "VIDEO_PACK=$RUNNER_TEMP/vpack" >> "$GITHUB_ENV"
+          # Recorded before the AI runs (it is the same user and could edit the pack): every later use of the pack
+          # checks a copy against this (scripts/pack-guard.py).
+          echo "pack_sum=$(python3 scripts/pack-guard.py digest "$RUNNER_TEMP/vpack")" >> "$GITHUB_OUTPUT"
+          cp "$RUNNER_TEMP/vpack/VIDEO.md" work/CLAUDE.md
+          scripts/fetch-images.sh work
+          if ls work/requirements/doc-* >/dev/null 2>&1 || ls work/ref-* >/dev/null 2>&1; then
+            {
+              printf '\n\n用户上传的材料（先逐个读完 / 看完；docx/pdf 旁边有同名 .md/.txt 文本版）：\n'
+              for f in work/requirements/* work/ref-*; do [ -e "$f" ] && printf -- '- %s\n' "${f#work/}"; done
+            } >> work/REQUEST.md
+            for f in work/requirements/doc-*; do
+              case "$f" in
+                *.docx) pandoc -f docx -t gfm --wrap=none "$f" -o "${f%.docx}.md" 2>/dev/null || true ;;
+                *.pdf) pdftotext -layout "$f" "${f%.pdf}.txt" 2>/dev/null || true ;;
+              esac
+            done
+          fi
+
+      - name: Resolve model
+        id: model
+        run: |
+          # "model" may be a comma list (src/engine.js in the Worker): the first is used, the rest are tried in turn
+          # when the AI service fails (scripts/claude-run.sh).
+          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
+          IFS=',' read -r -a list <<< "$MODEL_INPUT"
+          m="${list[0]:-}"; fb=""
+          if [ -z "$m" ]; then m="$DEFAULT_MODEL"
+          elif ! allowed "$m"; then echo "::warning::model '$m' is not allowed, using default"; m="$DEFAULT_MODEL"; fi
+          for x in "${list[@]:1}"; do if allowed "$x" && [ "$x" != "$m" ]; then fb="${fb:+$fb,}$x"; fi; done
+          echo "model=$m" >> "$GITHUB_OUTPUT"
+          echo "fallbacks=$fb" >> "$GITHUB_OUTPUT"
+
+      # Keeping CALLBACK_SECRET away from the AI. With the key, the AI could sign any callback for any job (done, refused,
+      # usage) or work out the pack's canary. The AI runs as the runner's own user, so the key must not be anywhere a
+      # process of that user can read once the AI has run, and nothing the AI leaves behind may run where it is:
+      # - The AI gets two tokens good only for this job instead, the ones the Worker checks (HMAC-SHA256 of the key):
+      #   VIDEO_TOKEN = hmac("video:<job>") for gen-video (X-P2A-Video-Token, src/video.js, used by the pack's
+      #   render.py) and GEN_IMAGE_TOKEN = hmac("gen-image:<job>") for $GEN_IMAGE (X-P2A-Image-Token, src/genimage.js).
+      # - The progress watcher (scripts/activity.py) signs its own reports: it reads the key from a file only this user
+      #   can read, deletes it and keeps the key in memory (no other process may read another's memory: Ubuntu's
+      #   ptrace scope); the AI starts after the file is gone. claude-run.sh's AI-service reports go through it too, and
+      #   it sends only what the run's log confirms (activity.py Relay).
+      # - "Lock the runner" (below) takes away sudo and docker (root) and installs scripts/guard.py, activity.py and
+      #   ai_error.py root-owned in /opt/p2a-guard, with the list of the runner's own processes.
+      # - After each AI run: every process of this user that was not there before is killed (guard.py sweep) and
+      #   $GITHUB_ENV / $GITHUB_PATH are emptied even if the AI made them read-only (guard.py wipe).
+      # - Only the steps that send a callback get the key (the job's env sets it empty). Each is preceded by a step
+      #   without the key that works out the body (that one may run things the AI planted: python3 / git through PATH,
+      #   ~/.local packages) and then kills whatever is left (guard.py sweep); the sending step runs only when that
+      #   sweep worked, with nothing found through PATH or the user's files (/usr/bin/bash -p: no $BASH_ENV, no
+      #   functions from the environment; /usr/bin/python3 -I on the root-owned activity.py; LD_PRELOAD and the like
+      #   set empty in the step's env, which takes precedence over what $GITHUB_ENV set).
+      # Left: the AI can still keep the job from reporting (kill a step, garble its own log); it cannot sign.
+      - name: Lock the runner before the AI runs
+        run: |
+          printf '%s' "$JOB_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad job_id"; exit 1; }
+          sudo /usr/bin/install -d -o root -g root -m 755 /opt/p2a-guard
+          sudo /usr/bin/install -o root -g root -m 644 scripts/guard.py scripts/activity.py scripts/ai_error.py /opt/p2a-guard/
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py snapshot "$RUNNER_TEMP/pids.allow"
+          sudo /usr/bin/install -o root -g root -m 644 "$RUNNER_TEMP/pids.allow" /opt/p2a-guard/pids.allow
+          # The runner's own programs (later steps start them) become read-only.
+          w=$(readlink "/proc/$PPID/exe" || true); rdir=$(dirname "$(dirname "$w")")
+          if [ -x "$rdir/bin/Runner.Worker" ]; then
+            sudo chattr -R +i "$rdir/bin" "$rdir/externals" 2>/dev/null || echo "::warning::could not make the runner's programs read-only"
+          else
+            echo "::warning::runner folder not found"
+          fi
+          # No root for the AI: no docker daemon, no cron / at (nothing may start later on its own), no sudo.
+          for u in docker.socket docker.service containerd.service cron.service atd.service; do sudo systemctl stop "$u" 2>/dev/null || true; done
+          printf '%s ALL=(ALL:ALL) !ALL\n' "$(id -un)" > "$RUNNER_TEMP/no-sudo"
+          if sudo visudo -cqf "$RUNNER_TEMP/no-sudo"; then
+            sudo /usr/bin/install -o root -g root -m 440 "$RUNNER_TEMP/no-sudo" /etc/sudoers.d/zzzz-p2a-no-sudo
+          fi
+          sudo -K 2>/dev/null || true
+          if /usr/bin/sudo -n true 2>/dev/null; then echo "::warning::sudo still works for the AI"; fi
+          if /usr/bin/docker info >/dev/null 2>&1; then echo "::warning::docker still works for the AI"; fi
+
+      - name: Per-job keys for the AI
+        id: keys
+        env:
+          CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+        run: |
+          if [ -n "${CALLBACK_SECRET:-}" ]; then
+            tok() { /usr/bin/python3 -I -c 'import hashlib, hmac, os, sys; print(hmac.new(os.environ["CALLBACK_SECRET"].encode(), sys.argv[1].encode(), hashlib.sha256).hexdigest())' "$1"; }
+            vt=$(tok "video:$JOB_ID"); it=$(tok "gen-image:$JOB_ID")
+            echo "::add-mask::$vt"; echo "::add-mask::$it"
+            { echo "VIDEO_TOKEN=$vt"; echo "GEN_IMAGE_TOKEN=$it"; } >> "$GITHUB_ENV"
+          fi
+          umask 077
+          f="$RUNNER_TEMP/wkey-$(openssl rand -hex 8)"
+          printf '%s' "${CALLBACK_SECRET:-}" > "$f"
+          echo "file=$f" >> "$GITHUB_OUTPUT"
+
+      - name: Claude Code makes the drama
+        id: ai1
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+          FALLBACK_MODELS: ${{ steps.model.outputs.fallbacks }}
+          MODE: ${{ inputs.mode }}
+          LIVE_CODE: "0"  # no live code pane: the workspace may hold copies of the rules until the leak check
+          CALLBACK_SECRET_FILE: ${{ steps.keys.outputs.file }}
+        run: |
+          # No scripts/ai-env.sh here: scripts/claude-run.sh points each attempt at its own model's service.
+          npm install -g @anthropic-ai/claude-code >/dev/null
+          cd work
+          task="Read CLAUDE.md and REQUEST.md (and every uploaded document and picture it lists), then make the short drama exactly as CLAUDE.md requires, step by step, and check the result as it says."
+          if [ "$MODE" = "revise" ]; then
+            task="Read CLAUDE.md and REQUEST.md. The workspace holds the previous version of the short drama: apply the change request, redo only what it changes and reuse the rest, rebuild the video, check it as CLAUDE.md says, and update README.md and app.json (version from REQUEST.md)."
+          fi
+          rm -f ../agent.stop; touch ../agent.raw.log
+          # The watcher (it holds the key, in memory only) also sends claude-run.sh's AI-service reports, which
+          # scripts/callback.sh leaves in $CALLBACK_RELAY when it has no key. The AI starts once the key file is gone.
+          export CALLBACK_RELAY="$RUNNER_TEMP/cb-relay"; rm -rf "$CALLBACK_RELAY"; mkdir -m 700 "$CALLBACK_RELAY"
+          export RELAY_STATE; RELAY_STATE=$(/usr/bin/mktemp)
+          /usr/bin/python3 -I /opt/p2a-guard/activity.py watch ../agent.raw.log ../agent.stop "$PWD" & watcher=$!
+          for ((i = 0; i < 50; i++)); do [ -e "$CALLBACK_SECRET_FILE" ] || break; /usr/bin/sleep 0.2; done
+          rm -f "$CALLBACK_SECRET_FILE"
+          env -u CALLBACK_SECRET -u CALLBACK_SECRET_FILE ../scripts/claude-run.sh ../agent.raw.log 0 -p "$task" \
+            --dangerously-skip-permissions --max-turns 300 \
+            --output-format stream-json --verbose || echo "::warning::claude exited with an error; verification decides the outcome"
+          # From here on only absolute paths: the AI could have put a program of the same name earlier in PATH.
+          # Nothing the AI started may outlive this step: kill every process of this user that was not there before
+          # (the watcher sends its last report after that), then empty what was written for later steps' environment.
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow "$watcher" || true
+          /usr/bin/touch ../agent.stop; wait "$watcher" || true
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow || true
+          fams=""; read -r fams < "$RELAY_STATE" || true
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py wipe output || true
+          [[ "$fams" =~ ^[a-z,]{0,40}$ ]] || fams=""
+          echo "relayed=$fams" >> "$GITHUB_OUTPUT"
+
+      - name: Report AI usage
+        id: usage1
+        if: always()
+        continue-on-error: true
+        run: |
+          git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts  # the AI could have edited them
+          mkdir -p "$RUNNER_TEMP/send"; rm -f "$RUNNER_TEMP/send/usage1.json"
+          python3 scripts/usage.py agent.raw.log > "$RUNNER_TEMP/send/usage1.json" || true
+          # Whatever the commands above left running dies before the next step gets the key.
+          if [ -f /opt/p2a-guard/guard.py ]; then /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow; fi
+      - name: Send AI usage
+        if: always() && steps.usage1.outcome == 'success'
+        continue-on-error: true
+        shell: /usr/bin/bash --noprofile --norc -p -e {0}
+        env:
+          CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
+          GCONV_PATH: ""
+        run: |
+          f="$RUNNER_TEMP/send/usage1.json"
+          if [ -s "$f" ] && [ -f /opt/p2a-guard/activity.py ]; then /usr/bin/python3 -I /opt/p2a-guard/activity.py send usage "$f"; fi
+
+      - name: Refusal check
+        id: refusal
+        run: |
+          if [ -f work/REFUSED.md ]; then echo "refused=true" >> "$GITHUB_OUTPUT"; else echo "refused=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Report refusal
+        id: refusalbody
+        if: steps.refusal.outputs.refused == 'true'
+        run: |
+          git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts
+          mkdir -p "$RUNNER_TEMP/send"; rm -f "$RUNNER_TEMP/send/refused.json"
+          python3 -c "import json;print(json.dumps({'status':'refused','message':open('work/REFUSED.md',encoding='utf-8').read()[:2000]},ensure_ascii=False))" > "$RUNNER_TEMP/send/refused.json"
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow
+      - name: Send refusal
+        if: steps.refusal.outputs.refused == 'true' && steps.refusalbody.outcome == 'success'
+        shell: /usr/bin/bash --noprofile --norc -p -e {0}
+        env:
+          CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
+          GCONV_PATH: ""
+        run: /usr/bin/python3 -I /opt/p2a-guard/activity.py send refused "$RUNNER_TEMP/send/refused.json"
+
+      - name: Check the drama
+        id: verify1
+        if: steps.refusal.outputs.refused != 'true'
+        continue-on-error: true
+        env:
+          PACK_SUM: ${{ steps.prep.outputs.pack_sum }}
+        run: |
+          # The private verify.py runs from a checked copy of the pack; only its ✗ / ✓ / ! lines reach this public
+          # log (a crash's traceback would print its source), stderr stays in a private file.
+          git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts
+          snap="$(mktemp -d)/pack"
+          python3 scripts/pack-guard.py copy "$VIDEO_PACK" "$snap" "$PACK_SUM" || exit 1
+          rc=0; VIDEO_PACK="$snap" python3 "$snap/verify.py" work >"$RUNNER_TEMP/verify1.out" 2>"$RUNNER_TEMP/verify1.err" || rc=$?
+          grep -E '^(✗|✓|!) ' "$RUNNER_TEMP/verify1.out" | head -80 > "$RUNNER_TEMP/verify1.log" || true
+          if [ "$rc" -gt 1 ] || ! grep -qE '^(✗|✓) ' "$RUNNER_TEMP/verify1.log"; then
+            echo "✗ 检查脚本没能读完作品（多半是 storyboard.json 或 app.json 的结构不对，按 CLAUDE.md 核对这两个文件）" >> "$RUNNER_TEMP/verify1.log"
+            [ "$rc" = 0 ] && rc=1
+          fi
+          rm -rf "$snap"
+          cat "$RUNNER_TEMP/verify1.log"; exit "$rc"
+
+      - name: Prepare the fix run
+        id: prefix
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        continue-on-error: true
+        # The check above ran python3 through PATH: kill whatever it left before the next step gets the key.
+        run: /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow
+      - name: Key for the fix run's progress watcher
+        id: keys2
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure' && steps.prefix.outcome == 'success'
+        continue-on-error: true
+        shell: /usr/bin/bash --noprofile --norc -p -e {0}
+        env:
+          CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
+          GCONV_PATH: ""
+        run: |
+          umask 077; set -o noclobber
+          b="$RUNNER_TEMP/fixmsg-$SRANDOM$SRANDOM.json"
+          printf '%s' '{"status":"generating","message":"检查发现还有问题，AI 正在修改。"}' > "$b"
+          /usr/bin/python3 -I /opt/p2a-guard/activity.py send generating "$b" || true
+          f="$RUNNER_TEMP/wkey-$SRANDOM$SRANDOM"
+          printf '%s' "${CALLBACK_SECRET:-}" > "$f"
+          echo "file=$f" >> "$GITHUB_OUTPUT"
+
+      - name: Claude Code fixes what is wrong (one attempt)
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        # Started with nothing the first AI run could have changed (see "Lock the runner"): the watcher must have
+        # deleted the key file before any program found through PATH runs.
+        shell: /usr/bin/bash --noprofile --norc -p -e -o pipefail {0}
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_MODEL: ${{ steps.model.outputs.model }}
+          FALLBACK_MODELS: ${{ steps.model.outputs.fallbacks }}
+          LIVE_CODE: "0"
+          CALLBACK_SECRET_FILE: ${{ steps.keys2.outputs.file }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          RELAY_DONE_FAMILIES: ${{ steps.ai1.outputs.relayed }}  # one AI-service report per family per job
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
+          GCONV_PATH: ""
+        run: |
+          # No scripts/ai-env.sh here: scripts/claude-run.sh points each attempt at its own model's service.
+          cd work
+          /usr/bin/rm -f ../agent.stop
+          # The watcher (it holds the key, in memory only) also sends claude-run.sh's AI-service reports, which
+          # scripts/callback.sh leaves in $CALLBACK_RELAY when it has no key. The AI starts once the key file is gone.
+          export CALLBACK_RELAY="$RUNNER_TEMP/cb-relay"; /usr/bin/rm -rf "$CALLBACK_RELAY"; /usr/bin/mkdir -m 700 "$CALLBACK_RELAY"
+          export RELAY_STATE; RELAY_STATE=$(/usr/bin/mktemp)
+          /usr/bin/python3 -I /opt/p2a-guard/activity.py watch ../agent.raw.log ../agent.stop "$PWD" & watcher=$!
+          if [ -n "$CALLBACK_SECRET_FILE" ]; then
+            for ((i = 0; i < 50; i++)); do [ -e "$CALLBACK_SECRET_FILE" ] || break; /usr/bin/sleep 0.2; done
+            /usr/bin/rm -f "$CALLBACK_SECRET_FILE"
+          fi
+          { echo "The final check failed. Fix these problems (see CLAUDE.md), without changing the requirements:"; echo; /usr/bin/cat "$RUNNER_TEMP/verify1.log"; } > "$RUNNER_TEMP/fix.txt"
+          /usr/bin/env -u CALLBACK_SECRET -u CALLBACK_SECRET_FILE ../scripts/claude-run.sh ../agent.raw.log 1 -p "$(/usr/bin/cat "$RUNNER_TEMP/fix.txt")" --continue --dangerously-skip-permissions --max-turns 100 \
+            --output-format stream-json --verbose || echo "::warning::fix run exited with an error"
+          # As after the first run: kill what the AI left, let the watcher finish, empty $GITHUB_ENV / $GITHUB_PATH.
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow "$watcher" || true
+          /usr/bin/touch ../agent.stop; wait "$watcher" || true
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow || true
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py wipe output || true
+
+      - name: Report AI usage (with the fix run)
+        id: usage2
+        if: always() && steps.verify1.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts  # the AI could have edited them
+          mkdir -p "$RUNNER_TEMP/send"; rm -f "$RUNNER_TEMP/send/usage2.json"
+          python3 scripts/usage.py agent.raw.log > "$RUNNER_TEMP/send/usage2.json" || true
+          /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow
+      - name: Send AI usage (with the fix run)
+        if: always() && steps.verify1.outcome == 'failure' && steps.usage2.outcome == 'success'
+        continue-on-error: true
+        shell: /usr/bin/bash --noprofile --norc -p -e {0}
+        env:
+          CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
+          GCONV_PATH: ""
+        run: |
+          f="$RUNNER_TEMP/send/usage2.json"
+          if [ -s "$f" ]; then /usr/bin/python3 -I /opt/p2a-guard/activity.py send usage "$f"; fi
+
+      - name: Check again
+        if: steps.refusal.outputs.refused != 'true' && steps.verify1.outcome == 'failure'
+        env:
+          PACK_SUM: ${{ steps.prep.outputs.pack_sum }}
+        run: |
+          # The private verify.py runs from a checked copy of the pack; only its ✗ / ✓ / ! lines reach this public
+          # log (a crash's traceback would print its source), stderr stays in a private file.
+          git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts
+          snap="$(mktemp -d)/pack"
+          python3 scripts/pack-guard.py copy "$VIDEO_PACK" "$snap" "$PACK_SUM" || exit 1
+          rc=0; VIDEO_PACK="$snap" python3 "$snap/verify.py" work >"$RUNNER_TEMP/verify2.out" 2>"$RUNNER_TEMP/verify2.err" || rc=$?
+          grep -E '^(✗|✓|!) ' "$RUNNER_TEMP/verify2.out" | head -80 > "$RUNNER_TEMP/verify2.log" || true
+          if [ "$rc" -gt 1 ] || ! grep -qE '^(✗|✓) ' "$RUNNER_TEMP/verify2.log"; then
+            echo "✗ 检查脚本没能读完作品（多半是 storyboard.json 或 app.json 的结构不对，按 CLAUDE.md 核对这两个文件）" >> "$RUNNER_TEMP/verify2.log"
+            [ "$rc" = 0 ] && rc=1
+          fi
+          rm -rf "$snap"
+          cat "$RUNNER_TEMP/verify2.log"; exit "$rc"
+
+      - name: Drama metadata
+        id: meta
+        if: steps.refusal.outputs.refused != 'true'
+        working-directory: work
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, re
+          a = json.load(open("app.json", encoding="utf-8"))
+          slug = re.sub(r"[^a-z0-9-]", "", str(a.get("slug", "drama")).lower())[:60] or "drama"
+          print(f"slug={slug}")
+          PY
+
+      # The workspace becomes the public source zip: drop anything holding the private rules (only names are printed).
+      - name: Leak check
+        if: steps.refusal.outputs.refused != 'true'
+        env:
+          PACK_SUM: ${{ steps.prep.outputs.pack_sum }}
+        run: |
+          # Fresh copies of this repository's scripts and a pack copy checked against the digest taken before the AI
+          # ran, so an edited canary.txt / pack file / leak-check.py cannot blind the check (the job fails instead).
+          git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts
+          snap="$(mktemp -d)/pack"
+          python3 scripts/pack-guard.py copy "$VIDEO_PACK" "$snap" "$PACK_SUM"
+          python3 scripts/leak-check.py work "$snap"
+          rm -rf "$snap"
+
+      - name: Package
+        if: steps.refusal.outputs.refused != 'true'
+        env:
+          SLUG: ${{ steps.meta.outputs.slug }}
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 - "${VERSION:-}" "$MODE" <<'PYV'
+          import json, sys
+          v, mode = sys.argv[1], sys.argv[2]
+          p = "work/app.json"
+          d = json.load(open(p, encoding="utf-8"))
+          if mode == "revise" and v:
+              d["version"] = v
+          d.setdefault("version", "1.0.0")
+          d["category"] = "短剧"
+          json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PYV
+          git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts
+          mkdir -p bin-video
+          # The film and its poster are public release assets: re-muxed / encoded again so nothing rides along.
+          cp work/out/final.mp4 bin-video/final.mp4
+          python3 scripts/video-clean.py file bin-video/final.mp4
+          if [ -s work/out/poster.jpg ]; then cp work/out/poster.jpg bin-video/poster.jpg; python3 scripts/video-clean.py file bin-video/poster.jpg || true; fi
+          [ -s bin-video/poster.jpg ] || ffmpeg -v error -y -ss 1 -i bin-video/final.mp4 -frames:v 1 -q:v 3 bin-video/poster.jpg || true
+          [ -f work/script.md ] && cp work/script.md bin-video/script.md
+          # Only the drama's own material goes into the source zip (a revise reuses it): no rules, uploads, audio,
+          # renders or scratch files; in characters/, keyframes/ and clips/ only checked pictures and clips
+          # (scripts/video-clean.py: links, other types and anything that could carry other data are dropped).
+          [ -f work/REQUEST.orig.md ] && mv work/REQUEST.orig.md work/REQUEST.md
+          python3 scripts/video-clean.py tree work
+          # One JPG per shot's keyframe (keyframes/shot-<id>.png, id like 03 or an inserted 03a) for the result page,
+          # at most 40, in shot order. The id is kept, so 「第 3 镜」 is shot-03 on the page too.
+          python3 - <<'PYK'
+          import re
+          from pathlib import Path
+          from PIL import Image
+          d = Path("work/keyframes")
+          shots = sorted(((int(m.group(1)), m.group(2).lower()), f) for f in (d.iterdir() if d.is_dir() else [])
+                         if (m := re.fullmatch(r"shot-(\d{1,3})([a-z]?)\.(png|jpe?g|webp)", f.name, re.I)))
+          done = set()
+          for (n, sfx), f in shots:
+              sid = f"{n:02d}{sfx}"
+              if sid in done or len(done) >= 40:
+                  continue
+              im = Image.open(f).convert("RGB")
+              im.info = {}
+              im.thumbnail((1280, 1280))
+              im.save(f"bin-video/shot-{sid}.jpg", "JPEG", quality=85)
+              done.add(sid)
+          print(f"keyframes: {len(done)}")
+          PYK
+          mv work "$SLUG"
+          zip -qr source.zip "$SLUG" -x '*/.DS_Store' '*/__pycache__/*'
+          ls -la bin-video; du -sh source.zip
+
+      - uses: actions/upload-artifact@v4
+        if: steps.refusal.outputs.refused != 'true'
+        with:
+          name: source
+          path: source.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: steps.refusal.outputs.refused != 'true'
+        with:
+          name: bin-video
+          path: bin-video
+          if-no-files-found: error
+
+      - name: Report failure
+        id: failbody
+        if: failure() && steps.refusal.outputs.refused != 'true'
+        run: |
+          git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts || true
+          mkdir -p "$RUNNER_TEMP/send"; rm -f "$RUNNER_TEMP/send/fail.json"
+          python3 - <<'PY' > "$RUNNER_TEMP/send/fail.json"
+          import json, os
+          tmp = os.environ.get("RUNNER_TEMP", "")
+          why = ""
+          try:
+              why = open(os.path.join(tmp, "video-problems.txt"), encoding="utf-8").read().strip()
+          except OSError:
+              pass
+          if os.path.exists(os.path.join(tmp, "tools-failed")):
+              msg = "准备制作环境时下载工具太慢、没有完成，AI 还没开始做。请直接重新生成。"
+          elif os.path.exists(os.path.join(tmp, "pack-failed")):
+              msg = "准备制作环境时没能连上服务器，AI 还没开始做。请稍后重新生成；一直失败请点「提意见」告诉我们。"
+          elif why:
+              msg = "AI 做好的短剧没有通过最后检查：" + why[:600] + "。可以重新生成；一直出现请点「提意见」告诉我们。"
+          else:
+              msg = "AI 制作短剧时中断了，没有完成。请稍后重新生成；一直失败请点「提意见」告诉我们。"
+          print(json.dumps({"status": "failed", "message": msg}, ensure_ascii=False))
+          PY
+          if [ -f /opt/p2a-guard/guard.py ]; then /usr/bin/python3 -I /opt/p2a-guard/guard.py sweep /opt/p2a-guard/pids.allow; fi
+      - name: Send failure
+        if: failure() && steps.refusal.outputs.refused != 'true' && steps.failbody.outcome == 'success'
+        shell: /usr/bin/bash --noprofile --norc -p -e {0}
+        env:
+          CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          BASH_ENV: ""
+          ENV: ""
+          LD_PRELOAD: ""
+          LD_LIBRARY_PATH: ""
+          LD_AUDIT: ""
+          GCONV_PATH: ""
+        run: |
+          f="$RUNNER_TEMP/send/fail.json"
+          if [ -f /opt/p2a-guard/activity.py ]; then
+            /usr/bin/python3 -I /opt/p2a-guard/activity.py send failed "$f"
+          else
+            scripts/callback.sh "$(< "$f")"  # the runner was never locked, so the AI never ran
+          fi
+
 
   # Rebuild mode only: the source of an earlier run, taken from its release, becomes the "source" artifact.
   prepare:
@@ -1857,16 +2421,16 @@ jobs:
 
   publish:
     # early-*: wait for them so they never race publish.py on creating the release.
-    needs: [generate, nocode, ppt, doc, prepare, windows, macos, android, web, webpreview, early-windows, early-macos, early-android, early-web]
+    needs: [generate, nocode, ppt, doc, video, prepare, windows, macos, android, web, webpreview, early-windows, early-macos, early-android, early-web]
     # !cancelled(): a run the user cancelled must not publish or send a misleading done callback.
-    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || (needs.nocode.result == 'success' && needs.nocode.outputs.refused != 'true') || (needs.ppt.result == 'success' && needs.ppt.outputs.refused != 'true') || (needs.doc.result == 'success' && needs.doc.outputs.refused != 'true') || needs.prepare.result == 'success') }}
+    if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || (needs.nocode.result == 'success' && needs.nocode.outputs.refused != 'true') || (needs.ppt.result == 'success' && needs.ppt.outputs.refused != 'true') || (needs.doc.result == 'success' && needs.doc.outputs.refused != 'true') || (needs.video.result == 'success' && needs.video.outputs.refused != 'true') || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      SLUG: ${{ needs.generate.outputs.slug || needs.nocode.outputs.slug || needs.ppt.outputs.slug || needs.doc.outputs.slug || needs.prepare.outputs.slug }}
+      SLUG: ${{ needs.generate.outputs.slug || needs.nocode.outputs.slug || needs.ppt.outputs.slug || needs.doc.outputs.slug || needs.video.outputs.slug || needs.prepare.outputs.slug }}
       PLATFORMS: ${{ inputs.platforms }}
       MODE: ${{ inputs.mode }}
       WINDOWS_RESULT: ${{ needs.windows.result }}

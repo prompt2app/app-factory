@@ -15,10 +15,21 @@ Reads the stream-json log Claude Code writes (agent.raw.log) and reports through
             look, whole, to POST <site>/api/factory/jobs/<id>/live (signed like callback.sh) for the page's 代码
             pane, with the list of every file. Same files as the source zip (no private uploads, dependencies,
             build output). A new app (MODE is not revise) also sends the files that were there at the start.
+            LIVE_CODE=0 turns it off (AI生剧: the workspace may hold copies of private rules until leak-check.py).
 
 Usage:
   activity.py watch <log> <stopfile> [<workdir>]   report every ~8 s while the run lasts; one last report and the
                                        summary when <stopfile> appears
+  activity.py send <kind> <file>       one signed callback built from the JSON object in <file> (AI生剧's steps
+                                       that hold the key after the AI ran, see send_file)
+
+Keeping the key away from the AI (AI生剧, build-app.yml "video" job): with CALLBACK_SECRET_FILE set, the watcher reads
+the callback key from that file, deletes it at once and keeps it only in memory; it then signs its reports itself
+(no scripts/callback.sh child, whose environment another process of the same user could read). The AI is started
+after the file is gone, without CALLBACK_SECRET. CALLBACK_RELAY (a directory) is where scripts/callback.sh, run
+without the key by scripts/claude-run.sh, leaves its {"ai_model": ...} / {"ai_error": ...} reports: the watcher sends
+those two kinds only, and only what the run's own log confirms (see Relay), so the AI cannot use it to send a status
+for the job, take an AI service offline for everyone or move the job's bill to another model.
 Never fails the build: every error is printed as a warning and ignored.
 Each step may also carry "x": what it really is, for the page to show under the newest step: the command line of a
 shell step (cd / export prefixes dropped), the lines an edit removes ("- ") and adds ("+ "), or the first lines of a
@@ -227,11 +238,276 @@ class State:
         return b
 
 
+# The callback key: from the environment (scripts/callback.sh signs), or held in memory only (see the docstring).
+KEY = {"secret": "", "held": False}
+RELAY_KINDS = {"ai_model", "ai_error"}
+RELAY_MAX = 12  # one run cannot fail over more often than this
+
+
+def load_secret():
+    path = os.environ.get("CALLBACK_SECRET_FILE", "")
+    if path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                KEY["secret"] = f.read().strip()
+        except OSError as err:
+            print(f"::warning::progress reports off: no key ({type(err).__name__})")
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        KEY["held"] = True
+    else:
+        KEY["secret"] = os.environ.get("CALLBACK_SECRET", "")
+    return KEY["secret"]
+
+
+def signed_headers(secret, raw):
+    ts, nonce = str(int(time.time())), secrets.token_hex(16)
+    sig = hmac.new(secret.encode(), f"{ts}.{nonce}.".encode() + raw, hashlib.sha256).hexdigest()
+    return {"content-type": "application/json", "user-agent": "prompt2app-factory", "X-P2A-Timestamp": ts,
+            "X-P2A-Nonce": nonce, "X-P2A-Signature": f"sha256={sig}"}
+
+
+def post_callback(body):
+    """scripts/callback.sh in this process: signed POST to CALLBACK_URL, 3 more tries on network errors and 5xx."""
+    url = os.environ.get("CALLBACK_URL", "")
+    if not url or not KEY["secret"]:
+        return
+    raw = json.dumps(body, ensure_ascii=False).encode()
+    for attempt in range(4):
+        req = urllib.request.Request(url, data=raw, method="POST", headers=signed_headers(KEY["secret"], raw))
+        try:
+            with urllib.request.urlopen(req, timeout=30):
+                return
+        except urllib.error.HTTPError as err:
+            if err.code < 500:
+                print(f"::warning::activity callback failed: HTTP {err.code}")
+                return
+        except Exception:  # noqa: BLE001 - network error: try again
+            pass
+        if attempt < 3:
+            time.sleep(5)
+    print("::warning::activity callback failed")
+
+
 def send(body):
+    if KEY["held"] or not KEY["secret"]:
+        post_callback(body)
+        return
     try:
         subprocess.run([CALLBACK, json.dumps(body, ensure_ascii=False)], check=False, timeout=60, stdout=subprocess.DEVNULL)
     except Exception as err:  # noqa: BLE001 - progress is best effort
         print(f"::warning::activity callback failed: {err}")
+
+
+def family_of(model):
+    """The Worker's model family (src/engine.js familyOf): one AI-service report per family per run counts."""
+    return "deepseek" if model.startswith("deepseek-") else "gpt" if model.startswith("gpt-") else "claude"
+
+
+def _ai_error_module():
+    """scripts/ai_error.py next to this file (python3 -I does not put this file's folder on sys.path)."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ai_error.py")
+    spec = importlib.util.spec_from_file_location("p2a_ai_error", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def last_result(log, start=0):
+    """The last "result" event of the run's log (from byte <start>), or None."""
+    found = None
+    try:
+        with open(log, "rb") as f:
+            f.seek(start)
+            for line in f:
+                s = line.strip()
+                if not s.startswith(b"{") or b'"result"' not in s:
+                    continue
+                try:
+                    ev = json.loads(s)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and ev.get("type") == "result":
+                    found = ev
+    except OSError:
+        return None
+    return found
+
+
+class Relay:
+    """The AI-service reports scripts/claude-run.sh leaves in CALLBACK_RELAY when it has no key (AI生剧).
+
+    The AI can write files there too, so a report is never passed on as written: ai_error is sent only when this run's
+    own log (agent.raw.log, the file being watched) shows the run ended on an AI-service error, with the kind and
+    detail read from that log, and only once per model family per job (the Worker takes a family offline after two
+    reports, src/router.js markDown: one job must not be able to do that alone). RELAY_DONE_FAMILIES lists the
+    families the first AI step already reported; the families this watcher reports are written to RELAY_STATE when
+    it ends. ai_model is sent only after a confirmed failure of another model in this step, when the log's last run
+    ended well, and once per step (claude-run.sh stops at the first model that works).
+    """
+
+    def __init__(self, log):
+        self.log = log
+        try:
+            self.start = os.path.getsize(log)  # only this step's runs (the repair run appends to the same log)
+        except OSError:
+            self.start = 0
+        self.sent = 0
+        self.models = {m for m in [os.environ.get("CLAUDE_MODEL", "")] + os.environ.get("FALLBACK_MODELS", "").split(",") if m}
+        self.done = {f for f in os.environ.get("RELAY_DONE_FAMILIES", "").split(",") if f}
+        self.reported = set()  # families reported by this watcher
+        self.failed = set()  # models whose failure this watcher confirmed (reported or not)
+        self.model_sent = False
+        self._ae = None
+
+    def offset(self):
+        try:
+            return self.start if os.path.getsize(self.log) >= self.start else 0  # the log was started over
+        except OSError:
+            return 0
+
+    def ai_error_of(self):
+        if self._ae is None:
+            self._ae = _ai_error_module()
+        return self._ae.check(self.log, self.offset())
+
+    def judge(self, body):
+        """The body to send for one report file, or None (with the reason)."""
+        if not isinstance(body, dict) or len(body) != 1 or not set(body) <= RELAY_KINDS:
+            return None, "not an AI-service report"
+        if "ai_error" in body:
+            e = body["ai_error"]
+            m = e.get("model") if isinstance(e, dict) else None
+            if not isinstance(m, str) or m not in self.models:
+                return None, "not an AI-service report"
+            got = self.ai_error_of()
+            if not got:
+                return None, "an AI-service failure the run's log does not show"
+            self.failed.add(m)
+            fam = family_of(m)
+            if fam in self.reported or fam in self.done:
+                return None, "this AI service was already reported for this job"
+            self.reported.add(fam)
+            return {"ai_error": {"kind": got.get("kind", ""), "detail": str(got.get("detail", ""))[-300:], "model": m}}, ""
+        m = body["ai_model"]
+        if not isinstance(m, str) or m not in self.models:
+            return None, "not an AI-service report"
+        if self.model_sent:
+            return None, "the model was already reported"
+        if not (self.failed - {m}):
+            return None, "a model change without a failure the run's log shows"
+        r = last_result(self.log, self.offset())
+        if not r or r.get("is_error") or r.get("subtype") != "success":
+            return None, "a model change the run's log does not show"
+        self.model_sent = True
+        return {"ai_model": m}, ""
+
+    def run(self):
+        d = os.environ.get("CALLBACK_RELAY", "")
+        if not d or not KEY["held"] or not os.path.isdir(d):
+            return
+        for name in sorted(os.listdir(d)):
+            if not name.endswith(".json"):
+                continue  # still being written (callback.sh renames *.tmp when done)
+            path = os.path.join(d, name)
+            try:
+                body = json.loads(read_small(path, 8000).decode("utf-8"))
+            except (OSError, ValueError):
+                body = None
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            out, why = self.judge(body)
+            if out is None:
+                print(f"::warning::dropped a report: {why}")
+            elif self.sent >= RELAY_MAX:
+                print("::warning::too many AI-service reports, dropped one")
+            else:
+                post_callback(out)
+                self.sent += 1
+
+    def save(self):
+        path = os.environ.get("RELAY_STATE", "")
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="ascii") as f:
+                f.write(",".join(sorted(self.reported | self.done)))
+        except OSError as err:
+            print(f"::warning::relay state: {type(err).__name__}")
+
+
+CALLBACK_URL_RX = re.compile(r"^(https://[A-Za-z0-9.-]+|http://(127\.0\.0\.1|localhost)(:\d+)?)/api/callback/[0-9a-f-]{36}$")
+
+
+def read_small(path, limit):
+    """The bytes of a small regular file, read without following a link at its end and refused when the size it
+    reports is not what it holds (a /proc file such as /proc/self/environ reports 0). Raises OSError / ValueError."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if st.st_mode & 0o170000 != 0o100000 or st.st_size > limit:
+            raise ValueError("not a small regular file")
+        data = f.read(limit + 1)
+    if len(data) != st.st_size:
+        raise ValueError("not an ordinary file")
+    return data
+
+
+def _text(v, n):
+    if not isinstance(v, str):
+        raise ValueError("message is not text")
+    return v[:n]
+
+
+def _count(v, real=False):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or v != v or v > 1e12:
+        raise ValueError("bad number")
+    return round(float(v), 6) if real else int(v)
+
+
+# What a step that holds the key may send after the AI ran: the body is rebuilt from these fields only, so a body
+# written by something the AI planted cannot say "done" (or anything else) for the job.
+SEND_KINDS = {
+    "usage": lambda b: {"usage": {"cost_usd": _count(b["usage"]["cost_usd"], True),
+                                  **{k: _count(b["usage"][k]) for k in ("input", "output", "cache_read", "cache_write")}}},
+    "refused": lambda b: {"status": "refused", "message": _text(b["message"], 2000)} if b.get("status") == "refused" else None,
+    "failed": lambda b: {"status": "failed", "message": _text(b["message"], 2000)} if b.get("status") == "failed" else None,
+    "generating": lambda b: {"status": "generating", "message": _text(b["message"], 200)} if b.get("status") == "generating" else None,
+}
+
+
+def send_file(kind, path):
+    """`activity.py send <kind> <file>`: one signed callback built from the JSON object in <file> (SEND_KINDS), key
+    from CALLBACK_SECRET.
+
+    For the steps of AI生剧 that hold the key after the AI ran: run as /usr/bin/python3 -I from the root-owned copy
+    (scripts/guard.py), so no file the AI could have touched decides what runs, and <file> is only data (read_small).
+    """
+    KEY["secret"], KEY["held"] = os.environ.get("CALLBACK_SECRET", ""), True
+    if kind not in SEND_KINDS:
+        print(f"::warning::callback skipped: unknown kind {kind!r}")
+        return 1
+    if not CALLBACK_URL_RX.match(os.environ.get("CALLBACK_URL", "")):
+        print("::warning::callback skipped: CALLBACK_URL is not a callback URL")
+        return 1
+    try:
+        body = json.loads(read_small(path, 64000).decode("utf-8"))
+        if not isinstance(body, dict):
+            raise ValueError("not a JSON object")
+        out = SEND_KINDS[kind](body)
+        if out is None:
+            raise ValueError("not this kind of report")
+    except (OSError, ValueError, KeyError, TypeError) as err:
+        print(f"::warning::callback skipped: bad {kind} body ({type(err).__name__})")
+        return 1
+    post_callback(out)
+    return 0
 
 
 # ---- Live code ----
@@ -248,12 +524,12 @@ class Live:
 
     def __init__(self, workdir):
         self.dir = workdir
-        url, self.secret = os.environ.get("CALLBACK_URL", ""), os.environ.get("CALLBACK_SECRET", "")
+        url, self.secret = os.environ.get("CALLBACK_URL", ""), KEY["secret"]
         m = re.match(r"^(https?://[^/]+)/api/callback/([0-9a-f-]{36})$", url)
         self.url = f"{m.group(1)}/api/factory/jobs/{m.group(2)}/live" if m and self.secret and workdir else ""
         self.sent = {}  # path -> (mtime_ns, size, sha1)
         self.list_key = None
-        self.on = bool(self.url)
+        self.on = bool(self.url) and os.environ.get("LIVE_CODE", "1") != "0"
         if self.on and os.environ.get("MODE", "revise") == "revise":
             self.sent = {p: v for p, v in self.scan().items()}  # the parent's code: the page has it from its zip
 
@@ -339,12 +615,8 @@ class Live:
             self.sent, self.list_key = now, key
 
     def post(self, body):
-        raw = json.dumps(body, ensure_ascii=False)
-        ts, nonce = str(int(time.time())), secrets.token_hex(16)
-        sig = hmac.new(self.secret.encode(), f"{ts}.{nonce}.{raw}".encode(), hashlib.sha256).hexdigest()
-        req = urllib.request.Request(self.url, data=raw.encode(), method="POST", headers={
-            "content-type": "application/json", "user-agent": "prompt2app-factory", "X-P2A-Timestamp": ts, "X-P2A-Nonce": nonce,
-            "X-P2A-Signature": f"sha256={sig}"})
+        raw = json.dumps(body, ensure_ascii=False).encode()
+        req = urllib.request.Request(self.url, data=raw, method="POST", headers=signed_headers(self.secret, raw))
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 return 200 <= resp.status < 300
@@ -358,6 +630,8 @@ class Live:
 
 
 def watch(log, stop, workdir=None):
+    relay = Relay(log)  # before the key file is gone: the AI may start writing to the log right after
+    load_secret()
     st, last = State(), None
     try:
         live = Live(workdir or os.getcwd())
@@ -371,6 +645,10 @@ def watch(log, stop, workdir=None):
                 live.tick()
             except Exception as err:  # noqa: BLE001
                 print(f"::warning::live code: {err}")
+        try:
+            relay.run()
+        except Exception as err:  # noqa: BLE001
+            print(f"::warning::relay: {type(err).__name__}")
         st.feed(log)
         body = st.body(final=done)
         key = json.dumps(body, sort_keys=True)
@@ -378,17 +656,25 @@ def watch(log, stop, workdir=None):
             send(body)
             last = key
         if done:
+            relay.save()
             return
         for _ in range(8):
             if os.path.exists(stop):
                 break
             time.sleep(1)
+            try:
+                # Every second: a report is checked against the log while that run's end is still the log's last.
+                relay.run()
+            except Exception as err:  # noqa: BLE001
+                print(f"::warning::relay: {type(err).__name__}")
 
 
 if __name__ == "__main__":
     try:
         if len(sys.argv) in (4, 5) and sys.argv[1] == "watch":
             watch(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) == 5 else None)
+        elif len(sys.argv) == 4 and sys.argv[1] == "send":
+            sys.exit(send_file(sys.argv[2], sys.argv[3]))
     except Exception as err:  # noqa: BLE001
         print(f"::warning::activity watcher stopped: {err}")
     sys.exit(0)

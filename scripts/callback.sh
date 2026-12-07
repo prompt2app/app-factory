@@ -4,6 +4,9 @@
 # Usage:  scripts/callback.sh '<json body>'
 # Env:    CALLBACK_URL     Worker endpoint for this job (required, else the call is skipped)
 #         CALLBACK_SECRET  HMAC key shared with the Worker (required, else the call is skipped)
+#         CALLBACK_RELAY   with no CALLBACK_SECRET (the AI step of AI生剧): the body is left in this directory instead,
+#                          and the progress watcher (scripts/activity.py), which holds the key, sends it if it is an
+#                          {"ai_model": ...} / {"ai_error": ...} report from scripts/claude-run.sh
 #
 # Signature: HMAC-SHA256 over "<unix time>.<nonce>.<body>", sent as X-P2A-Signature: sha256=<hex>.
 # The Worker rejects timestamps older than 5 minutes and any nonce it has already seen,
@@ -11,6 +14,11 @@
 set -euo pipefail
 
 body="${1:?usage: callback.sh '<json body>'}"
+if [ -z "${CALLBACK_SECRET:-}" ] && [ -n "${CALLBACK_RELAY:-}" ] && [ -d "$CALLBACK_RELAY" ]; then
+  f="$CALLBACK_RELAY/$(date +%s)-$$-$RANDOM"
+  printf '%s' "$body" > "$f.tmp" && mv "$f.tmp" "$f.json" || echo "::warning::could not hand the report to the watcher"
+  exit 0
+fi
 if [ -z "${CALLBACK_URL:-}" ] || [ -z "${CALLBACK_SECRET:-}" ]; then
   echo "::warning::CALLBACK_URL or CALLBACK_SECRET is not set, skipping callback"
   exit 0

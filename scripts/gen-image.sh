@@ -1,48 +1,79 @@
 #!/usr/bin/env bash
 # Generates one picture with AI through the prompt2app Worker (it holds the image service key; nothing here does).
 #
-# Usage:  gen-image.sh "<prompt>" <out.png> [1024x1024|1536x1024|1024x1536]
-# Env:    CALLBACK_URL, JOB_ID and CALLBACK_SECRET (build-app.yml) or GEN_IMAGE_TOKEN (dev session: a token that only
-#         works for generating pictures for this one job; the AI there never sees CALLBACK_SECRET)
+# Usage:  gen-image.sh "<prompt>" <out.png> [1024x1024|1536x1024|1024x1536|auto] [reference.png|.jpg]
+# Env:    CALLBACK_URL, JOB_ID and CALLBACK_SECRET (build-app.yml) or GEN_IMAGE_TOKEN (dev session and the AI step of
+#         AI生剧: a token that only works for generating pictures for this one job; the AI there never sees
+#         CALLBACK_SECRET). With both set, CALLBACK_SECRET signs.
 #
 # Writes a PNG (about 1-1.6k px, the exact size can differ from the one asked for: resize / crop it with Pillow
 # to what you need). Takes 15-40 s. Exit 0 = written; otherwise the reason is printed and nothing is written:
 # draw the picture yourself instead (Pillow / SVG / CSS). Each job may generate a limited number of pictures.
+# Exit 4 = HTTP 402, the user's balance is used up (AI生剧 charges per picture): the Worker's message is printed;
+# do not try again and generate no more pictures or AI clips in this run (reuse what exists, see the job's rules).
+# The optional reference picture (PNG or JPEG; larger ones are shrunk with Pillow) is sent as image_b64 so the new
+# picture keeps its look (the same character in every shot). Only some job kinds accept it; others answer 400.
 # Signed like scripts/callback.sh: HMAC-SHA256 over "<unix time>.<nonce>.<body>".
 set -uo pipefail
 
 prompt="${1:-}"
 out="${2:-}"
 size="${3:-1024x1024}"
+ref="${4:-}"
 if [ -z "$prompt" ] || [ -z "$out" ]; then
-  echo "usage: gen-image.sh \"<prompt>\" <out.png> [1024x1024|1536x1024|1024x1536]" >&2; exit 2
+  echo "usage: gen-image.sh \"<prompt>\" <out.png> [1024x1024|1536x1024|1024x1536|auto] [reference.png|.jpg]" >&2; exit 2
 fi
 case "$size" in 1024x1024|1536x1024|1024x1536|auto) ;; *) echo "size must be 1024x1024, 1536x1024 or 1024x1536" >&2; exit 2 ;; esac
+if [ -n "$ref" ] && [ ! -f "$ref" ]; then echo "reference picture not found: $ref" >&2; exit 2; fi
 if [ -z "${CALLBACK_URL:-}" ] || [ -z "${JOB_ID:-}" ] || { [ -z "${CALLBACK_SECRET:-}" ] && [ -z "${GEN_IMAGE_TOKEN:-}" ]; }; then
   echo "image generation is not available here (no job context): draw it yourself" >&2; exit 3
 fi
 
 origin="${CALLBACK_URL%%/api/callback/*}"
 url="${origin}/api/factory/jobs/${JOB_ID}/gen-image"
-body=$(python3 -c 'import json,sys; print(json.dumps({"prompt": sys.argv[1], "size": sys.argv[2]}, ensure_ascii=False))' "$prompt" "$size")
 mkdir -p "$(dirname "$out")"
 tmp="${out}.part"
 err=$(mktemp)
+# The body goes through a file: with a reference picture it is megabytes, too big for one command-line argument.
+bodyf=$(mktemp)
+trap 'rm -f "$bodyf"' EXIT
+python3 - "$prompt" "$size" "$ref" "$bodyf" <<'PY' || { rm -f "$err"; exit 2; }
+import base64, io, json, sys
+prompt, size, ref, dest = sys.argv[1:5]
+body = {"prompt": prompt, "size": size}
+if ref:
+    data = open(ref, "rb").read()
+    is_png, is_jpg = data[:8] == b"\x89PNG\r\n\x1a\n", data[:3] == b"\xff\xd8\xff"
+    if not (is_png or is_jpg) or len(data) > 4_000_000:
+        # Other formats or big files: re-encode as a JPEG of at most 1536 px (the Worker takes up to 6 MB).
+        try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(data)).convert("RGB")
+            im.thumbnail((1536, 1536))
+            buf = io.BytesIO(); im.save(buf, "JPEG", quality=90); data = buf.getvalue()
+        except Exception as e:
+            sys.exit(f"reference picture must be a PNG or JPEG under 4 MB (could not convert it: {type(e).__name__})")
+    body["image_b64"] = base64.b64encode(data).decode("ascii")
+with open(dest, "w", encoding="utf-8") as f:
+    json.dump(body, f, ensure_ascii=False)
+PY
 
 for attempt in 1 2; do
   if [ -n "${CALLBACK_SECRET:-}" ]; then
     ts=$(date +%s)
     nonce=$(openssl rand -hex 16)
-    sig=$(printf '%s.%s.%s' "$ts" "$nonce" "$body" | openssl dgst -sha256 -hmac "$CALLBACK_SECRET" | awk '{print $NF}')
+    sig=$({ printf '%s.%s.' "$ts" "$nonce"; cat "$bodyf"; } | openssl dgst -sha256 -hmac "$CALLBACK_SECRET" | awk '{print $NF}')
     auth=(-H "X-P2A-Timestamp: $ts" -H "X-P2A-Nonce: $nonce" -H "X-P2A-Signature: sha256=$sig")
   else
     auth=(-H "X-P2A-Image-Token: $GEN_IMAGE_TOKEN")
   fi
   code=$(curl -sS --max-time 300 -o "$tmp" -w '%{http_code}' -X POST "$url" \
     -H "content-type: application/json" "${auth[@]}" \
-    --data-binary "$body" 2>"$err") || code=000
+    --data-binary @"$bodyf" 2>"$err") || code=000
   if [ "$code" = 200 ] && head -c 8 "$tmp" | od -An -tx1 | tr -d ' \n' | grep -q '^89504e470d0a1a0a$'; then
     mv "$tmp" "$out"; rm -f "$err"
+    # Drop text / metadata chunks now, so the AI生剧 source clean (video-clean.py) finds the same bytes later.
+    python3 "$(dirname "$0")/video-clean.py" png "$out" || true
     python3 -c 'import sys
 try:
     from PIL import Image; w, h = Image.open(sys.argv[1]).size; print(f"saved {sys.argv[1]} ({w}x{h})")
@@ -56,6 +87,12 @@ except Exception: print(f"saved {sys.argv[1]}")' "$out"
   break
 done
 rm -f "$err"
+if [ "$code" = 402 ]; then
+  echo "image not generated (HTTP 402): ${msg:-余额不足，已停止生成新的画面/视频}" >&2
+  echo "the balance is used up: stop. Do not try again and do not generate more pictures or AI clips in this run;" >&2
+  echo "reuse the pictures you already have (the nearest keyframe or a character sheet)." >&2
+  exit 4
+fi
 echo "image not generated (HTTP $code): ${msg:-no answer}" >&2
 echo "draw this picture yourself instead (Pillow / SVG / CSS)." >&2
 exit 1

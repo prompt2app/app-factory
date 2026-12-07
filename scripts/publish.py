@@ -18,6 +18,7 @@ Environment:
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,28 @@ def collect_doc(slug, version):
     return found
 
 
+def collect_video(slug, version):
+    """AI生剧 jobs (app_kind=video): the final mp4, its poster, one keyframe JPG per shot and the script (artifact
+    bin-video). Keyframes are kind "slide" so the result page shows them like PPT slides."""
+    src = ARTIFACTS / "bin-video"
+    if not src.is_dir():
+        return []
+    found = []
+    for name, out, kind in (("final.mp4", f"{slug}-{version}.mp4", "mp4"), ("poster.jpg", f"{slug}-{version}-poster.jpg", "poster"),
+                            ("script.md", f"{slug}-{version}-script.md", "script")):
+        if (src / name).is_file() and (src / name).stat().st_size > 0:
+            shutil.copy2(src / name, OUT / out)
+            found.append({"name": out, "kind": kind, "platform": "", "size": (src / name).stat().st_size})
+    # Shot ids are two digits plus an optional letter for an inserted shot (03a comes after 03, before 04).
+    shots = sorted(((int(m.group(1)), m.group(2)), f) for f in src.glob("shot-*.jpg")
+                   if (m := re.fullmatch(r"([0-9]{1,3})([a-z]?)", f.stem[5:])))
+    for (n, sfx), f in shots[:40]:  # the shot id is kept (shot-03 is 「第 3 镜」)
+        out = f"{slug}-{version}-shot-{n:02d}{sfx}.jpg"
+        shutil.copy2(f, OUT / out)
+        found.append({"name": out, "kind": "slide", "platform": "", "size": f.stat().st_size})
+    return found
+
+
 def platform_outcome(platform, result):
     if result == "skipped":
         return "skipped"
@@ -197,6 +220,11 @@ def main():
         report({"status": "failed", "message": "文档没有生成成功"})
         return 1
     files.extend(doc)
+    video = collect_video(slug, version)
+    if (ARTIFACTS / "bin-video").is_dir() and not any(f["kind"] == "mp4" for f in video):
+        report({"status": "failed", "message": "短剧视频没有生成成功"})
+        return 1
+    files.extend(video)
     files.extend(collect_web_preview(slug, version))
 
     mode = os.environ.get("MODE", "")
