@@ -1320,10 +1320,11 @@ jobs:
         working-directory: app
         run: |
           node ../scripts/align-tauri.mjs  # npm @tauri-apps/* must match the Rust crates in Cargo.lock
-          pnpm install --no-frozen-lockfile
+          # Output also goes to ../pack.log: a failure sends the compiler's errors to the Worker (Report failure).
+          pnpm install --no-frozen-lockfile 2>&1 | tee ../pack.log
           # NSIS only: the MSI (WiX) step cannot encode non-ASCII product names such as Chinese
           # (error LGHT0311, code page 1252); NSIS handles Unicode.
-          pnpm tauri build --bundles nsis
+          pnpm tauri build --bundles nsis 2>&1 | tee -a ../pack.log
       - name: Collect installers
         shell: bash
         run: |
@@ -1333,7 +1334,7 @@ jobs:
       - name: Report failure
         if: failure()
         shell: bash
-        run: scripts/callback.sh '{"status":"building","platform":"windows","platform_status":"failed"}'
+        run: scripts/pack-failed.sh windows pack.log
       - uses: actions/upload-artifact@v4
         with: { name: bin-windows, path: out/*, if-no-files-found: error }
 
@@ -1369,8 +1370,8 @@ jobs:
           APPLE_SIGNING_IDENTITY: "-"
         run: |
           node ../scripts/align-tauri.mjs  # npm @tauri-apps/* must match the Rust crates in Cargo.lock
-          pnpm install --no-frozen-lockfile
-          pnpm tauri build --target universal-apple-darwin
+          pnpm install --no-frozen-lockfile 2>&1 | tee ../pack.log
+          pnpm tauri build --target universal-apple-darwin 2>&1 | tee -a ../pack.log
       - name: Collect installers
         shell: bash
         run: |
@@ -1391,7 +1392,7 @@ jobs:
       - name: Report failure
         if: failure()
         shell: bash
-        run: scripts/callback.sh '{"status":"building","platform":"macos","platform_status":"failed"}'
+        run: scripts/pack-failed.sh macos pack.log
       - uses: actions/upload-artifact@v4
         with: { name: bin-macos, path: out/*, if-no-files-found: error }
 
@@ -1490,8 +1491,8 @@ jobs:
         working-directory: app
         run: |
           node ../scripts/align-tauri.mjs  # npm @tauri-apps/* must match the Rust crates in Cargo.lock
-          pnpm install --no-frozen-lockfile
-          pnpm tauri android init --ci
+          pnpm install --no-frozen-lockfile 2>&1 | tee ../pack.log
+          pnpm tauri android init --ci 2>&1 | tee -a ../pack.log
           # App icon: `tauri android init` fills gen/android with Tauri's default (blue/yellow) icon. The AI ran
           # `pnpm tauri icon` before gen/android existed, so its Android icons only sit in src-tauri/icons/android
           # (same layout as res/). Copy them in; if they are missing, generate them now from the app icon.
@@ -1506,7 +1507,8 @@ jobs:
           fi
           # Retry: transient 429/5xx from Maven repositories fail the whole Gradle run.
           for i in 1 2 3 4; do
-            pnpm tauri android build --apk --target aarch64 --target armv7 && exit 0
+            : > ../pack.log  # only the last attempt's output
+            pnpm tauri android build --apk --target aarch64 --target armv7 2>&1 | tee -a ../pack.log && exit 0
             echo "android build attempt $i failed; retrying in $((i*30))s"; sleep $((i*30))
           done
           exit 1
@@ -1532,7 +1534,7 @@ jobs:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       - name: Report failure
         if: failure()
-        run: scripts/callback.sh '{"status":"building","platform":"android","platform_status":"failed"}'
+        run: scripts/pack-failed.sh android pack.log
       - uses: actions/upload-artifact@v4
         with: { name: bin-android, path: out/*, if-no-files-found: error }
 

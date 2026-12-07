@@ -13,7 +13,8 @@ with dependencies installed and a git snapshot). The machine can only connect ou
 Each round is an ordinary revise job: status updates, activity, usage and the final done / failed / refused go
 through the job's normal callback (/api/callback/<id>). A round:
   REQUEST.md (scripts/revise-request.sh) -> Claude Code (--continue from the session's second run on)
-  -> pin the version -> build (H5: npm run build:h5; desktop: pnpm build at the root) -> one repair try
+  -> pin the version -> build (H5: npm run build:h5; desktop: pnpm build at the root; Windows: scripts/win-check.sh)
+  -> one repair try
   -> source zip / icon / H5 zip uploaded to the Worker (copies kept in rounds/<id>/ for publish) -> git commit
   -> done callback. Only a done callback the Worker accepted moves the head; otherwise the commit is rolled back.
 A refused, failed or cancelled round restores the code to the last good version (git) and the loop goes on.
@@ -689,7 +690,27 @@ class Session:
                 return False
             rc = self.run(["pnpm", "build"], self.work, BUILD_TIMEOUT, out=out, env=child_env({"CI": "1"}, ai=True), append=True)
             ok = ok and rc == 0
+        # Windows-only Rust code is compiled nowhere else before 打包 (scripts/win-check.sh; no secret: build.rs runs).
+        if "windows" in plats and (self.work / "src-tauri" / "Cargo.toml").exists():
+            rc = self.run(["bash", str(SCRIPTS / "win-check.sh"), str(self.work)], self.work, BUILD_TIMEOUT,
+                          out=out, env=git_env(), append=True)
+            ok = ok and rc == 0
         return ok
+
+    def warm_win_check(self):
+        """A Windows app: set up the toolchain and fill cargo's cache in the background (~90 s once), so the check
+        after each round takes seconds. The round's own check waits for it (flock in win-check.sh)."""
+        if "windows" not in platforms_of(self.platforms) or not (self.work / "src-tauri" / "Cargo.toml").exists():
+            return
+        try:
+            self.logs.mkdir(parents=True, exist_ok=True)
+            fh = open(self.logs / "win-check-warm.log", "wb")
+            subprocess.Popen(["bash", str(SCRIPTS / "win-check.sh"), str(self.work)], cwd=str(self.work), env=git_env(),
+                             stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+            fh.close()
+            log("win-check: warming up in the background")
+        except OSError as err:
+            log(f"::warning::win-check warm-up not started: {err!r}")
 
     def pin_version(self, v):
         """The version the Worker assigned wins (file names and the website rely on it); same as build-app.yml."""
@@ -918,6 +939,7 @@ class Session:
     # -- main loop
 
     def loop(self):
+        self.warm_win_check()
         status, data = post_json(self.api(f"/api/factory/sessions/{self.sid}/ready"), {"run_id": self.run_id})
         log(f"ready: {status} {data}")
         if isinstance(data, dict) and data.get("stop"):

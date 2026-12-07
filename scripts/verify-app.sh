@@ -2,7 +2,8 @@
 # Runs every verification gate from agent/CLAUDE.md on a generated project.
 #
 # Usage:  PLATFORMS=<csv> scripts/verify-app.sh <project-dir> <log-file>
-# Env:    ONLY_JEECG=1  run only the JeecgBoot gate (a revision: the other gates run when the user packages)
+# Env:    ONLY_JEECG=1  a revision: run only the JeecgBoot gate and the Windows type check (scripts/win-check.sh);
+#                       the other gates run when the user packages
 #         PLATFORMS  requested platforms (windows,macos,android,h5,weixin). Desktop/Android ids select the
 #                    Tauri gates, h5/weixin select the uni-app gates. Unset means the three desktop/mobile ones.
 # Exit 0 only when all gates pass. On failure the log holds the failing gate and its output,
@@ -18,9 +19,11 @@ platforms=",${PLATFORMS:-windows,macos,android},"
 cd "$dir" || { echo "no such directory: $dir" > "$log"; exit 1; }
 
 want_tauri=false
+want_windows=false
 want_h5=false
 want_weixin=false
 case "$platforms" in *,windows,*|*,macos,*|*,android,*) want_tauri=true ;; esac
+case "$platforms" in *,windows,*) want_windows=true ;; esac
 case "$platforms" in *,h5,*) want_h5=true ;; esac
 case "$platforms" in *,weixin,*) want_weixin=true ;; esac
 
@@ -30,6 +33,11 @@ for f in jeecg-boot/jeecg-boot-module/jeecg-module-*/pom.xml jeecg-boot/jeecg-mo
   [ -f "$f" ] && has_jeecg=true
 done
 if [ "${ONLY_JEECG:-}" = "1" ]; then
+  # Windows-only Rust code is otherwise compiled first when the user packages (scripts/win-check.sh).
+  if $want_windows; then
+    out=$(bash "$here/win-check.sh" "$PWD" 2>&1); status=$?
+    if [ $status -ne 0 ]; then { echo "$out" | tail -c 12000; } > "$log"; exit 1; fi
+  fi
   $has_jeecg || { echo "ALL GATES PASSED (no JeecgBoot module)" >> "$log"; exit 0; }
   out=$(bash "$here/verify-jeecg.sh" "$PWD" 2>&1); status=$?
   if [ $status -ne 0 ]; then { echo "GATE FAILED: JeecgBoot check (exit $status)"; echo "$out" | tail -c 12000; } > "$log"; exit 1; fi
@@ -65,6 +73,8 @@ if $want_tauri; then
     "cd src-tauri && cargo test"
     "cd src-tauri && cargo clippy -- -D warnings"
   )
+  # cargo build above is Linux: #[cfg(windows)] code is compiled only by this check (scripts/win-check.sh).
+  if $want_windows; then gates+=("bash '$here/win-check.sh' \"\$PWD\""); fi
 fi
 if $want_h5 || $want_weixin; then
   gates+=("cd uniapp && npm install --no-audit --no-fund")
