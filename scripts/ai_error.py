@@ -20,7 +20,8 @@ import sys
 AUTH = re.compile(r"\b(401|403)\b|authentication_error|permission_error|invalid[ _-]?(x-)?api[ _-]?key|"
                   r"account (has been |is )?(disabled|suspended|banned|deactivated)|organization (has been )?disabled|"
                   r"oauth token|token (has )?expired|unauthori[sz]ed|forbidden", re.I)
-QUOTA = re.compile(r"\b(402|429)\b|rate[ _]limit|quota|credit balance|insufficient|billing|usage limit|exceeded", re.I)
+QUOTA = re.compile(r"\b(402|429)\b|rate[ _]limit|quota|credit balance|insufficient[ _](balance|credit|funds|quota)|"
+                   r"billing|usage limit|(rate|usage|spend(ing)?) limit exceeded", re.I)
 DOWN = re.compile(r"\b5\d\d\b|overloaded|connection (error|refused|reset)|econnreset|etimedout|timed? ?out|"
                   r"fetch failed|socket hang up|service unavailable|bad gateway|upstream", re.I)
 
@@ -69,7 +70,9 @@ def check(path, start=0):
         if sub == "error_max_turns":
             return None  # the agent worked until the turn limit: not a service failure
         text = str(result.get("result") or "")
-        if not text.lstrip().startswith("API Error") and not api_texts:
+        # Only a run that ENDED on an API error: retries the CLI got past (api_retry) and then failed for another
+        # reason are not a service failure.
+        if not text.lstrip().startswith("API Error"):
             return None
         texts = [text] + api_texts[-3:]
     else:

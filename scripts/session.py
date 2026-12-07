@@ -587,7 +587,8 @@ class Session:
                 if switched and model:
                     self.callback(os.environ.get("JOB_ID", ""), {"ai_model": model})
                 return
-            log(f"::warning::AI service failed on {model or 'default'}: {err}")
+            # Only the kind is logged (public Actions log); the detail may quote the AI's reply: Worker only.
+            log(f"::warning::AI service failed on {model or 'default'}: {err.get('kind')}")
             self.failed_models.add(model)
             self.callback(os.environ.get("JOB_ID", ""), {"ai_error": {**err, "model": model}})
             nxt = [m for m in self.round_fallbacks if m not in self.failed_models]

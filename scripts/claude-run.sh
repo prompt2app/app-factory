@@ -34,6 +34,10 @@ started="$first"  # the conversation so far (if any) is this model's
 rc=1; tried=0
 for m in "${models[@]}"; do
   if grep -qxF -- "$m" "$failed" && [ "$m" != "${models[-1]}" ]; then continue; fi
+  # A retry runs the whole task again: not when this step has already used most of its time.
+  if [ "$tried" -gt 0 ] && [ "$SECONDS" -gt $(( ${FAILOVER_MAX_MINUTES:-30} * 60 )) ]; then
+    echo "::warning::AI service failed after ${SECONDS}s: no time left to try another model"; break
+  fi
   run=("${args[@]}")
   if [ "$tried" -gt 0 ] || [ "$(engine_of "$m")" != "$(engine_of "$started")" ]; then
     # Another AI service: its conversation cannot be continued. Start a new one and say why.
@@ -63,7 +67,9 @@ ${run[$((i + 1))]}"); i=$((i + 1)); continue; fi
     fi
     exit "$rc"
   fi
-  echo "::warning::AI service failed on ${m:-default}: $err"
+  # Only the kind goes to the (public) Actions log; the detail may quote the AI's reply: it goes to the Worker only.
+  kind="$(python3 -c 'import json,sys;print(json.loads(sys.argv[1]).get("kind",""))' "$err" 2>/dev/null || true)"
+  echo "::warning::AI service failed on ${m:-default}: ${kind:-error}"
   echo "$m" >> "$failed"
   "$here/callback.sh" "$(python3 -c 'import json,sys;e=json.loads(sys.argv[2]);e["model"]=sys.argv[1];print(json.dumps({"ai_error":e},ensure_ascii=False))' "$m" "$err")" || true
 done
