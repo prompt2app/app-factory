@@ -760,6 +760,8 @@ class Session:
                         out.add(n)
                 return out
             shutil.copytree(self.work, tmp / slug, ignore=ignore, symlinks=True)
+            # Gradle / CMake build output of extra modules (<module>/build, .gradle, .cxx): stale caches break 打包.
+            subprocess.run(["bash", str(SCRIPTS / "clean-build-dirs.sh"), str(tmp / slug)], check=False)
             src_zip = tmp / "source.zip"
             subprocess.run(["zip", "-qr", str(src_zip), slug, "-x", "*/node_modules/*", "*/target/*", "*/.DS_Store"],
                            cwd=str(tmp), check=True)

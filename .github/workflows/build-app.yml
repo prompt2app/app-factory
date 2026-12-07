@@ -454,6 +454,7 @@ jobs:
           rm -rf work/requirements
           rm -rf work/node_modules work/dist work/src-tauri/target work/src-tauri/gen work/CLAUDE.md work/REQUEST.md
           rm -rf work/uniapp/node_modules work/uniapp/dist work/uniapp/unpackage
+          scripts/clean-build-dirs.sh work
           mv work "$SLUG"
           zip -qr source.zip "$SLUG" -x '*/node_modules/*' '*/target/*' '*/.DS_Store'
 
@@ -1309,7 +1310,7 @@ jobs:
         with: { name: source }
       - name: Unpack source
         shell: bash
-        run: unzip -q source.zip && mv "$SLUG" app
+        run: unzip -q source.zip && mv "$SLUG" app && scripts/clean-build-dirs.sh app
       - uses: pnpm/action-setup@v4
         with: { version: 10 }
       - uses: actions/setup-node@v4
@@ -1354,7 +1355,7 @@ jobs:
         with: { name: source }
       - name: Unpack source
         shell: bash
-        run: unzip -q source.zip && mv "$SLUG" app
+        run: unzip -q source.zip && mv "$SLUG" app && scripts/clean-build-dirs.sh app
       - uses: pnpm/action-setup@v4
         with: { version: 10 }
       - uses: actions/setup-node@v4
@@ -1411,7 +1412,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: source }
       - name: Unpack source
-        run: unzip -q source.zip && mv "$SLUG" app
+        run: unzip -q source.zip && mv "$SLUG" app && scripts/clean-build-dirs.sh app
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       # No android-actions/setup-android: it fails on ubuntu-24.04 ("Failed to find package 'tools'").
@@ -1559,7 +1560,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: source }
       - name: Unpack source
-        run: unzip -q source.zip && mv "$SLUG" app
+        run: unzip -q source.zip && mv "$SLUG" app && scripts/clean-build-dirs.sh app
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Install dependencies
@@ -1643,7 +1644,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: source }
       - name: Unpack source
-        run: unzip -q source.zip && mv "$SLUG" app
+        run: unzip -q source.zip && mv "$SLUG" app && scripts/clean-build-dirs.sh app
       - uses: pnpm/action-setup@v4
         with: { version: 10 }
       - uses: actions/setup-node@v4
