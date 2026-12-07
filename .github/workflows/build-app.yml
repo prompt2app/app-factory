@@ -2054,7 +2054,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-linux-android,armv7-linux-androideabi" }
+        with: { targets: "aarch64-linux-android" }
       # repo.maven.apache.org answers 429 to shared runner IPs. Put the Google-hosted Maven Central
       # mirror first in every repository list (init script) and cache ~/.gradle between builds.
       # One cache a week, not one per run: ~1.2 GB each, and per-run keys filled the repository's 10 GB and pushed out
@@ -2143,7 +2143,8 @@ jobs:
           # Retry: transient 429/5xx from Maven repositories fail the whole Gradle run.
           for i in 1 2 3 4; do
             : > ../pack.log  # only the last attempt's output
-            pnpm tauri android build --apk --target aarch64 --target armv7 2>&1 | tee -a ../pack.log && exit 0
+            # arm64 only (2026-12-07): armv7 (old 32-bit phones) was about half of the build time.
+            pnpm tauri android build --apk --target aarch64 2>&1 | tee -a ../pack.log && exit 0
             echo "android build attempt $i failed; retrying in $((i*30))s"; sleep $((i*30))
           done
           exit 1
