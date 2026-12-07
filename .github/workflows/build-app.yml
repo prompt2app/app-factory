@@ -282,6 +282,11 @@ jobs:
           if [ "$MODE" = "revise" ]; then
             task="Read CLAUDE.md (especially the section 'Revising an existing app') and REQUEST.md. The current directory is an existing, working app: apply the change request with minimal, focused edits, keep every existing feature working, set the version REQUEST.md gives (leave every version number as it is when it says the version stays), and update CHANGELOG.md and README.md. Keep going until every build and test command passes."
           fi
+          # The existing app's file list + app.json (scripts/project-map.py): fewer find / ls steps.
+          if [ "$MODE" = "revise" ]; then
+            map=$(python3 ../scripts/project-map.py . 2>/dev/null || true)
+            if [ -n "$map" ]; then task="$(printf '%s\n\n%s' "$task" "$map")"; fi
+          fi
           # A revise stops after REVISE_MAX_TURNS AI steps (default 150, 2026-12-06); a new app keeps 300.
           max_turns=300; if [ "$MODE" = "revise" ]; then max_turns="${REVISE_MAX_TURNS:-150}"; fi
           # AI 对话记忆 (scripts/memory.py): a revise continues the app's earlier conversation when one is stored.

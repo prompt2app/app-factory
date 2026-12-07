@@ -99,6 +99,27 @@ def log(msg):
     print(msg, flush=True)
 
 
+# Speed (2026-12-07): GPT / DeepSeek took ~6x the steps of Claude for the same change (78 vs 13 per revise), and each
+# step is a slow round trip. scripts/gateway-rules.md asks them for fewer, bigger steps; Claude does not need it.
+GATEWAY_RULES = SCRIPTS / "gateway-rules.md"
+
+
+def speed_args(model):
+    if memory.engine_of(model) != "gpt" or not GATEWAY_RULES.is_file():
+        return []
+    return ["--append-system-prompt", GATEWAY_RULES.read_text(encoding="utf-8")]
+
+
+def with_project_map(task, work):
+    """The round's task + scripts/project-map.py (file list with line counts, app.json): saves the find / ls steps."""
+    try:
+        out = subprocess.run([sys.executable, str(SCRIPTS / "project-map.py"), str(work)], capture_output=True,
+                             text=True, timeout=60).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    return f"{task}\n\n{out}" if out else task
+
+
 class Cancelled(Exception):
     """The user cancelled or deleted the running round (seen through alive)."""
 
@@ -626,6 +647,7 @@ class Session:
             cmd.append("--continue")
         if model:
             cmd += ["--model", model]
+        cmd += speed_args(model)
         cmd += ["--dangerously-skip-permissions", "--max-turns", str(REVISE_MAX_TURNS) if watch_activity else "120",
                 "--output-format", "stream-json", "--verbose"]
         env = child_env({"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **self.gen_image_env()}, ai=True, model=model)
@@ -886,7 +908,7 @@ class Session:
             raise RuntimeError("could not write REQUEST.md")
 
         self.jeecg_ref()
-        self.claude(TASK, raw_log, CLAUDE_TIMEOUT, watch_activity=True)
+        self.claude(with_project_map(TASK, self.work), raw_log, CLAUDE_TIMEOUT, watch_activity=True)
         # The agent log is not printed (2026-12-06): this repository is public and it holds the user's request and code.
         self.report_usage(jid, raw_log)
 

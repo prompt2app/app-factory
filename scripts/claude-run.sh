@@ -57,6 +57,10 @@ ${run[$((i + 1))]}"); i=$((i + 1)); continue; fi
   start=$(wc -c < "$log" | tr -d ' ')
   echo "AI model: ${m:-default} (attempt $tried)"
   model_args=(); [ -n "$m" ] && model_args=(--model "$m")
+  # GPT / DeepSeek: ask for fewer, bigger steps (scripts/gateway-rules.md; they took ~6x Claude's steps, 2026-12-07).
+  if [ "$(engine_of "$m")" = gpt ] && [ -f "$here/gateway-rules.md" ]; then
+    model_args+=(--append-system-prompt "$(cat "$here/gateway-rules.md")")
+  fi
   ( export CLAUDE_MODEL="$m"; source "$here/ai-env.sh"; exec claude "${run[@]}" "${model_args[@]}" ) >> "$log" 2>&1
   rc=$?
   err="$(python3 "$here/ai_error.py" "$log" "$start" 2>/dev/null || true)"
