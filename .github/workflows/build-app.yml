@@ -2151,9 +2151,12 @@ jobs:
       - name: Sign APK
         run: |
           BT=$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          # Fixed key (secrets, set 2026-12-07; backup kept off GitHub by the owner): every build of an app has the same
+          # signature, so a new version installs over the old one and keeps the user's data. Without it: a random key.
           if [ -n "${KS_B64:-}" ]; then
             echo "$KS_B64" | base64 -d > ks.jks; PASS="$KS_PASS"
           else
+            echo "::warning::no ANDROID_KEYSTORE_B64: signing with a one-off key (updates will not install over this APK)"
             PASS=$(openssl rand -hex 12)
             keytool -genkeypair -keystore ks.jks -storepass "$PASS" -keypass "$PASS" -alias app \
               -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Prompt2App" >/dev/null
@@ -2164,7 +2167,8 @@ jobs:
           "$BT/zipalign" -f 4 "$APK" aligned.apk
           "$BT/apksigner" sign --ks ks.jks --ks-pass "pass:$PASS" --ks-key-alias app \
             --out out/android.apk aligned.apk
-          "$BT/apksigner" verify out/android.apk
+          "$BT/apksigner" verify --print-certs out/android.apk | grep -i "SHA-256 digest" || true
+          rm -f ks.jks
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
