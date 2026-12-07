@@ -248,6 +248,13 @@ The source zip goes to people who will develop, host and hand over the app. Besi
      `-clipboard-manager`, `-global-shortcut`, `-store`, `-sql`, `-http`, `-opener`, `-os`,
      `-autostart`, …) and declare the matching permissions in `src-tauri/capabilities/`.
    - Persist user data properly (plugin-store / SQLite in the app data dir), never only in memory.
+   - **Native Android code (a custom Tauri plugin's `android/` Kotlin module): no annotation processors.** Do not
+     apply `kotlin-kapt` / `org.jetbrains.kotlin.kapt` or KSP, and do not use libraries that need them (Room,
+     Dagger/Hilt, Moshi codegen, Glide compiler…). The build machine uses Kotlin 2.2 and Gradle 9: kapt with Room
+     2.6 fails there with "Provided Metadata instance has version 2.2.0, while maximum supported version is 2.0.0",
+     so the APK is never produced (cargo / pnpm checks do not compile Kotlin, so you will not see it). For storage
+     in Kotlin use `android.database.sqlite.SQLiteOpenHelper` or `SharedPreferences`; better still, keep data in
+     Rust / plugin-store / tauri-plugin-sql and only do in Kotlin what needs Android APIs.
    - **The front end also runs in a plain browser.** The website shows it as the app's online preview (the factory
      builds it with `vite build --base ./` and serves it under a sub-path, outside Tauri). So: call Tauri only
      through `isTauri()` from `@tauri-apps/api/core` (commands, plugins, window APIs) and give the browser a working
