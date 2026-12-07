@@ -50,7 +50,7 @@ on:
       job_id:      { description: "job id (uuid)", required: true, type: string }
       request_b64: { description: "user request, base64 of UTF-8 text", required: true, type: string }
       platforms:   { description: "comma list of: windows,macos,android,h5,weixin", required: true, type: string, default: "windows,macos,android" }
-      image_count: { description: "number of private uploads (reference images + requirement documents) to fetch from the Worker (0-5)", required: false, type: string, default: "0" }
+      image_count: { description: "number of private uploads (reference images + requirement documents) to fetch from the Worker (0-5; 0-12 for app_kind video)", required: false, type: string, default: "0" }
       callback_url: { description: "Worker callback URL for this job", required: true, type: string }
       model:       { description: "optional: claude-sonnet-5-5 (default), claude-opus-5-5, gpt-6.2-sol, gpt-6.2-astra, deepseek-flash or deepseek-v4-pro", required: false, type: string, default: "" }
       mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
@@ -1383,6 +1383,18 @@ jobs:
           echo "pack_sum=$(python3 scripts/pack-guard.py digest "$RUNNER_TEMP/vpack")" >> "$GITHUB_OUTPUT"
           cp "$RUNNER_TEMP/vpack/VIDEO.md" work/CLAUDE.md
           scripts/fetch-images.sh work
+          # Before the AI runs: which uploads are photos of real people (the Worker marks them 「真人」 in the request)
+          # and which pictures may stay in refs/. The Package step uses these outputs to keep real photos out of
+          # the source zip and bin-video (scripts/video-refs.py); only counts are printed. The repo is public and
+          # Actions prints a step's env in its log, so every hash is masked before the Package step gets it.
+          printf '%s' "$REQUEST_B64" | base64 -d > "$RUNNER_TEMP/request.md" || true
+          python3 scripts/video-refs.py scan work "$RUNNER_TEMP/request.md" > "$RUNNER_TEMP/refs.out"
+          rm -f "$RUNNER_TEMP/request.md"
+          sed -n 's/^[a-z_]*=//p' "$RUNNER_TEMP/refs.out" | tr ' ' '\n' | while read -r v; do
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
+          cat "$RUNNER_TEMP/refs.out" >> "$GITHUB_OUTPUT"
+          rm -f "$RUNNER_TEMP/refs.out"
           if ls work/requirements/doc-* >/dev/null 2>&1 || ls work/ref-* >/dev/null 2>&1; then
             {
               printf '\n\n用户上传的材料（先逐个读完 / 看完；docx/pdf 旁边有同名 .md/.txt 文本版）：\n'
@@ -1742,6 +1754,10 @@ jobs:
           SLUG: ${{ steps.meta.outputs.slug }}
           MODE: ${{ inputs.mode }}
           VERSION: ${{ inputs.version }}
+          # Taken before the AI ran (scripts/video-refs.py scan): real-person photos and the pictures refs/ may keep.
+          REAL_SHA: ${{ steps.prep.outputs.real_sha }}
+          REAL_HASH: ${{ steps.prep.outputs.real_hash }}
+          OK_SHA: ${{ steps.prep.outputs.ok_sha }}
         run: |
           python3 - "${VERSION:-}" "$MODE" <<'PYV'
           import json, sys
@@ -1755,6 +1771,9 @@ jobs:
           json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           PYV
           git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts
+          # Photos of real people never become public: refs/private/ goes, refs/ keeps only unchanged copies of the
+          # other uploads, and any picture that is or looks like a 「真人」 upload is deleted wherever it is.
+          python3 scripts/video-refs.py prune work
           mkdir -p bin-video
           # The film and its poster are public release assets: re-muxed / encoded again so nothing rides along.
           cp work/out/final.mp4 bin-video/final.mp4
@@ -1762,8 +1781,9 @@ jobs:
           if [ -s work/out/poster.jpg ]; then cp work/out/poster.jpg bin-video/poster.jpg; python3 scripts/video-clean.py file bin-video/poster.jpg || true; fi
           [ -s bin-video/poster.jpg ] || ffmpeg -v error -y -ss 1 -i bin-video/final.mp4 -frames:v 1 -q:v 3 bin-video/poster.jpg || true
           [ -f work/script.md ] && cp work/script.md bin-video/script.md
-          # Only the drama's own material goes into the source zip (a revise reuses it): no rules, uploads, audio,
-          # renders or scratch files; in characters/, keyframes/ and clips/ only checked pictures and clips
+          # Only the drama's own material goes into the source zip (a revise reuses it): no rules, top-level uploads,
+          # audio, renders or scratch files; in characters/, keyframes/, refs/ (not refs/private/) and clips/ only
+          # checked pictures and clips
           # (scripts/video-clean.py: links, other types and anything that could carry other data are dropped).
           [ -f work/REQUEST.orig.md ] && mv work/REQUEST.orig.md work/REQUEST.md
           python3 scripts/video-clean.py tree work
@@ -1788,6 +1808,13 @@ jobs:
               done.add(sid)
           print(f"keyframes: {len(done)}")
           PYK
+          # The same test for what is published as pictures (poster, keyframe JPGs); a poster that is a real photo
+          # is taken from the film instead, or left out.
+          python3 scripts/video-refs.py files bin-video
+          if [ ! -s bin-video/poster.jpg ]; then
+            ffmpeg -v error -y -ss 1 -i bin-video/final.mp4 -frames:v 1 -q:v 3 bin-video/poster.jpg || true
+            python3 scripts/video-refs.py files bin-video/poster.jpg
+          fi
           mv work "$SLUG"
           zip -qr source.zip "$SLUG" -x '*/.DS_Store' '*/__pycache__/*'
           ls -la bin-video; du -sh source.zip

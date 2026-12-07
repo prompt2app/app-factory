@@ -15,6 +15,9 @@ Kept:
   top level      app.json, README.md, REQUEST.md, script.md, storyboard.json (regular files)
   characters/    *.png, *.jpg, *.jpeg, *.webp
   keyframes/     the same
+  refs/          the same: the uploads the AI used (a revise reuses them), only the folder's own files; refs/private/
+                 (photos of real people) and every other sub-folder is deleted. scripts/video-refs.py runs first and
+                 keeps only unchanged copies of uploads that are not marked 「真人」.
   clips/         shot-<id>.mp4 that ffprobe reads as video (re-muxed: video + audio only, no metadata),
                  manifest.json and failed.json (parsed and written again in their known shape)
 Everything else, sub-folders and links included, is deleted.
@@ -34,7 +37,7 @@ import zlib
 from pathlib import Path
 
 TOP = {"app.json", "README.md", "REQUEST.md", "script.md", "storyboard.json"}
-PICTURE_DIRS = ("characters", "keyframes")
+PICTURE_DIRS = ("characters", "keyframes", "refs")  # sub-folders (refs/private) are removed
 PICTURE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 SAFE_CHUNKS = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"pHYs", b"sBIT", b"bKGD"}
 SAFE_MAX = 1024  # bytes of any kept chunk other than IDAT
@@ -108,11 +111,13 @@ def strip_png(data):
 
 
 def reencode(path, fmt):
-    from PIL import Image
+    from PIL import Image, ImageOps
     with Image.open(path) as im:
         im.load()
         if max(im.size) > MAX_SIDE:
             raise Bad("too large")
+        # Turn it upright first: the EXIF orientation tag is dropped below, and a phone photo would end up on its side.
+        im = ImageOps.exif_transpose(im)
         if fmt == "JPEG":
             im = im.convert("RGB")
         elif im.mode not in ("RGB", "RGBA", "L", "LA", "P"):
@@ -223,6 +228,9 @@ def clean_tree(work):
             continue
         else:
             remove(p, name, "not part of the drama")
+    priv = work / "refs" / "private"  # photos of real people: never public (the loop below drops it too)
+    if (work / "refs").is_dir() and (priv.exists() or priv.is_symlink()):
+        remove(priv, "refs/private", "private")
     for folder in PICTURE_DIRS + ("clips",):
         d = work / folder
         if not d.is_dir():

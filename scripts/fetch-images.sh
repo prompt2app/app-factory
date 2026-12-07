@@ -5,7 +5,8 @@
 # Usage:  scripts/fetch-images.sh <dest-dir>
 # Env:    CALLBACK_URL     the job's callback URL; the Worker origin is taken from it
 #         CALLBACK_SECRET  HMAC key shared with the Worker
-#         JOB_ID, IMAGE_COUNT
+#         JOB_ID, IMAGE_COUNT (at most 12 for APP_KIND=video, 5 for every other kind; more is cut to the limit)
+#         APP_KIND
 #
 # There is no image URL or token anywhere in the workflow inputs or logs: every request is signed here
 # with HMAC-SHA256 over "<unix time>.<nonce>.GET <path>" (same scheme and replay protection as callbacks),
@@ -16,6 +17,12 @@ set -uo pipefail
 dest="${1:?usage: fetch-images.sh <dest-dir>}"
 count="${IMAGE_COUNT:-0}"
 case "$count" in ''|*[!0-9]*) count=0 ;; esac
+[ "${#count}" -gt 3 ] && count=999
+count=$((10#$count))
+# The Worker's limits (src/video.js: 12 uploads for an AI生剧 job; 5 for the rest), so a bad input cannot make this
+# loop ask for hundreds of files.
+max=5; [ "${APP_KIND:-}" = video ] && max=12
+if [ "$count" -gt "$max" ]; then echo "::warning::$count uploads announced, only $max are allowed for this kind"; count=$max; fi
 [ "$count" -gt 0 ] || exit 0
 if [ -z "${CALLBACK_URL:-}" ] || [ -z "${CALLBACK_SECRET:-}" ] || [ -z "${JOB_ID:-}" ]; then
   echo "::warning::reference images were announced but CALLBACK_URL / CALLBACK_SECRET / JOB_ID is missing"
