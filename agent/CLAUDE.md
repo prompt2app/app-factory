@@ -296,8 +296,11 @@ The source zip goes to people who will develop, host and hand over the app. Besi
      sensible window size, strict CSP.
    - App icon: a clean, distinctive 1024×1024 `app-icon.png` that matches the app (no text, no
      third-party logos). Generate it with `$GEN_IMAGE` (see "Pictures"), resize it to 1024×1024; if that
-     fails, draw it with Python + Pillow (rounded-square gradient + simple white glyph). Then run
-     `pnpm tauri icon app-icon.png`.
+     fails, draw it with Python + Pillow (full-bleed square gradient + simple white glyph, no rounded corners or
+     transparent margin: the platforms round it). Keep the glyph inside the middle ~60% (Android's adaptive icon
+     crops the outer ring). Then run `pnpm tauri icon app-icon.png` and set
+     `src-tauri/icons/android/values/ic_launcher_background.xml` to the icon's own background color (Tauri writes
+     white, which shows as a white frame around the icon on Android).
    - `app.json` (consumed by the website):
      ```json
      { "name": "中文名", "name_en": "English Name", "slug": "kebab-case",
