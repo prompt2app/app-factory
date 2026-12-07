@@ -2,8 +2,8 @@
 # Runs every verification gate from agent/CLAUDE.md on a generated project.
 #
 # Usage:  PLATFORMS=<csv> scripts/verify-app.sh <project-dir> <log-file>
-# Env:    ONLY_JEECG=1  a revision: run only the JeecgBoot gate, the Windows type check (scripts/win-check.sh) and the
-#                       Android plugin compile check (scripts/android-check.sh);
+# Env:    ONLY_JEECG=1  a revision: run only the front-end build (pnpm build), the JeecgBoot gate, the Windows type
+#                       check (scripts/win-check.sh) and the Android plugin compile check (scripts/android-check.sh);
 #                       the other gates run when the user packages
 #         PLATFORMS  requested platforms (windows,macos,android,h5,weixin). Desktop/Android ids select the
 #                    Tauri gates, h5/weixin select the uni-app gates. Unset means the three desktop/mobile ones.
@@ -36,6 +36,31 @@ for f in jeecg-boot/jeecg-boot-module/jeecg-module-*/pom.xml jeecg-boot/jeecg-mo
   [ -f "$f" ] && has_jeecg=true
 done
 if [ "${ONLY_JEECG:-}" = "1" ]; then
+  # A Tauri app's front end is otherwise type-checked and bundled first when the user packages (tauri runs
+  # `pnpm build` before every installer; 2026-12-07: an unclosed JSX tag failed Windows, Mac and Android at once).
+  # A dev session round already runs `pnpm build` (scripts/session.py). An install that fails for the network is
+  # the factory's trouble (a warning); a package that does not exist is the code's.
+  if $want_tauri && [ -f package.json ] && node -e 'process.exit(require("./package.json").scripts?.build ? 0 : 1)' 2>/dev/null; then
+    inst=""; ok_inst=false
+    for i in 1 2; do
+      inst=$(pnpm install --no-frozen-lockfile 2>&1) && { ok_inst=true; break; }
+      printf '%s\n' "$inst" | grep -qE 'ERR_PNPM_(FETCH_404|NO_MATCHING_VERSION)|No matching version|404 Not Found' && break
+      sleep 15
+    done
+    if $ok_inst; then
+      out=$(CI=1 pnpm build 2>&1); status=$?
+      if [ $status -ne 0 ]; then
+        { echo "GATE FAILED: the front end does not build (pnpm build, which every installer runs first; exit $status)"
+          echo "$out" | tail -c 12000; } > "$log"; exit 1
+      fi
+    elif printf '%s\n' "$inst" | grep -qE 'ERR_PNPM_(FETCH_404|NO_MATCHING_VERSION)|No matching version|404 Not Found'; then
+      { echo "GATE FAILED: pnpm install failed: a dependency in package.json does not exist"
+        echo "$inst" | tail -c 6000; } > "$log"; exit 1
+    else
+      echo "::warning::verify-app: pnpm install failed (network?), front-end check skipped"
+      printf '%s\n' "$inst" | tail -n 20
+    fi
+  fi
   # Windows-only Rust code is otherwise compiled first when the user packages (scripts/win-check.sh).
   if $want_windows; then
     out=$(bash "$here/win-check.sh" "$PWD" 2>&1); status=$?
