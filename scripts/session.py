@@ -762,6 +762,14 @@ class Session:
             shutil.copytree(self.work, tmp / slug, ignore=ignore, symlinks=True)
             # Gradle / CMake build output of extra modules (<module>/build, .gradle, .cxx): stale caches break 打包.
             subprocess.run(["bash", str(SCRIPTS / "clean-build-dirs.sh"), str(tmp / slug)], check=False)
+            # Only warns: a big source zip usually means build output / caches left in the app folder.
+            try:
+                r = subprocess.run([sys.executable, str(SCRIPTS / "source-size-check.py"), str(tmp / slug)],
+                                   capture_output=True, text=True, timeout=300)
+                if r.stdout.strip():
+                    log(r.stdout.rstrip())
+            except Exception as err:
+                log(f"::warning::source size check failed: {err!r}")
             src_zip = tmp / "source.zip"
             subprocess.run(["zip", "-qr", str(src_zip), slug, "-x", "*/node_modules/*", "*/target/*", "*/.DS_Store"],
                            cwd=str(tmp), check=True)

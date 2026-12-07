@@ -456,6 +456,8 @@ jobs:
           rm -rf work/uniapp/node_modules work/uniapp/dist work/uniapp/unpackage
           scripts/clean-build-dirs.sh work
           mv work "$SLUG"
+          # Only warns (never fails): a big source zip usually means build output / caches left in the app folder.
+          SOURCE_WARN_FILES=5000 SOURCE_WARN_MB=200 python3 scripts/source-size-check.py "$SLUG" || true
           zip -qr source.zip "$SLUG" -x '*/node_modules/*' '*/target/*' '*/.DS_Store'
 
       - uses: actions/upload-artifact@v4

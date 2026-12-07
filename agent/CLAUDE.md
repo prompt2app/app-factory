@@ -255,6 +255,11 @@ The source zip goes to people who will develop, host and hand over the app. Besi
      so the APK is never produced (cargo / pnpm checks do not compile Kotlin, so you will not see it). For storage
      in Kotlin use `android.database.sqlite.SQLiteOpenHelper` or `SharedPreferences`; better still, keep data in
      Rust / plugin-store / tauri-plugin-sql and only do in Kotlin what needs Android APIs.
+   - **不要在应用目录里留下构建产物和缓存**（Gradle 模块的 `build/`、`.gradle/`、`.cxx/`、`CMakeFiles`、cargo
+     `target/`、`node_modules`、`dist` 等）：它们会进源码包，换一台机器打包就坏（2026-12-07 一个应用带进 8669 个
+     CMake 缓存文件，安卓打包报 `loading 'CMakeFiles/rules.ninja'`）。为了验证在本地编译过 Gradle 子模块或
+     Rust / CMake 的，结束前删掉。自定义 Gradle Exec 任务（例如编 Rust JNI 库）的输出和 `CARGO_TARGET_DIR` 指向该
+     模块的 `build/` 下面（会被清理），不要放到源码目录里。
    - **The front end also runs in a plain browser.** The website shows it as the app's online preview (the factory
      builds it with `vite build --base ./` and serves it under a sub-path, outside Tauri). So: call Tauri only
      through `isTauri()` from `@tauri-apps/api/core` (commands, plugins, window APIs) and give the browser a working
