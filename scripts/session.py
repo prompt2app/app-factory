@@ -13,7 +13,7 @@ with dependencies installed and a git snapshot). The machine can only connect ou
 Each round is an ordinary revise job: status updates, activity, usage and the final done / failed / refused go
 through the job's normal callback (/api/callback/<id>). A round:
   REQUEST.md (scripts/revise-request.sh) -> Claude Code (--continue from the session's second run on)
-  -> pin the version -> build (H5: npm run build:h5; desktop: pnpm build at the root; Windows: scripts/win-check.sh)
+  -> pin the version -> build (H5: npm run build:h5; desktop: pnpm build at the root; Windows: scripts/win-check.sh; Android plugins: scripts/android-check.sh)
   -> one repair try
   -> source zip / icon / H5 zip uploaded to the Worker (copies kept in rounds/<id>/ for publish) -> git commit
   -> done callback. Only a done callback the Worker accepted moves the head; otherwise the commit is rolled back.
@@ -754,7 +754,28 @@ class Session:
             rc = self.run(["bash", str(SCRIPTS / "win-check.sh"), str(self.work)], self.work, BUILD_TIMEOUT,
                           out=out, env=git_env(), append=True)
             ok = ok and rc == 0
+        # The app's own Android plugin code (Kotlin) is compiled nowhere else before 打包 (scripts/android-check.sh).
+        if "android" in plats and (self.work / "src-tauri" / "Cargo.toml").exists():
+            rc = self.run(["bash", str(SCRIPTS / "android-check.sh"), str(self.work)], self.work, BUILD_TIMEOUT,
+                          out=out, env=git_env(), append=True)
+            ok = ok and rc == 0
         return ok
+
+    def warm_android_check(self):
+        """An Android app with plugin code of its own: generate the Gradle project and fill Gradle's cache in the
+        background (~3 min once), so the check after each round takes seconds. Nothing to do (and no cost) for an app
+        without an Android module of its own. The round's own check waits for it (flock in android-check.sh)."""
+        if "android" not in platforms_of(self.platforms) or not (self.work / "src-tauri" / "Cargo.toml").exists():
+            return
+        try:
+            self.logs.mkdir(parents=True, exist_ok=True)
+            fh = open(self.logs / "android-check-warm.log", "wb")
+            subprocess.Popen(["bash", str(SCRIPTS / "android-check.sh"), str(self.work)], cwd=str(self.work), env=git_env(),
+                             stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+            fh.close()
+            log("android-check: warming up in the background")
+        except OSError as err:
+            log(f"::warning::android-check warm-up not started: {err!r}")
 
     def warm_win_check(self):
         """A Windows app: set up the toolchain and fill cargo's cache in the background (~90 s once), so the check
@@ -1009,6 +1030,7 @@ class Session:
 
     def loop(self):
         self.warm_win_check()
+        self.warm_android_check()
         status, data = post_json(self.api(f"/api/factory/sessions/{self.sid}/ready"), {"run_id": self.run_id})
         log(f"ready: {status} {data}")
         if isinstance(data, dict) and data.get("stop"):
