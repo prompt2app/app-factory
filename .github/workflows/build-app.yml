@@ -1933,24 +1933,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
-      - name: Week for the Rust cache
-        id: cargoweek
-        shell: bash
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-      # Rust build cache (2026-12-07): compiling the Tauri crates from scratch took ~2.5 of the ~3.5 build minutes.
-      # One per week like the Gradle cache (saved by the week's first build, trimmed to the reusable dependencies by
-      # scripts/cargo-cache-trim.sh); apps share most crates, so a later app rebuilds only what differs.
-      - name: Restore the Rust build cache
-        id: cargo
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-windows-w${{ steps.cargoweek.outputs.week }}
-          restore-keys: cargo-windows-
+      # No Rust build cache (removed 2026-12-08): this job runs AI-written build code, which can steal the runner's
+      # cache token and plant next week's cache entry; every later app would then link the planted crates. A cache
+      # built by a trusted workflow is on branch feat/warm-cache (not merged).
       - name: Build installers
         shell: bash
         working-directory: app
@@ -1967,22 +1952,6 @@ jobs:
           mkdir -p out
           find app/src-tauri/target -path '*/bundle/*' -name '*-setup.exe' -exec cp {} out/ \;
           ls -la out
-      - name: Trim the Rust build cache
-        id: cargotrim
-        if: success() && steps.cargo.outputs.cache-hit != 'true'
-        shell: bash
-        run: bash scripts/cargo-cache-trim.sh app/src-tauri/target 3 >> "$GITHUB_OUTPUT"
-      - name: Save the Rust build cache
-        if: success() && steps.cargotrim.outputs.save == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-windows-w${{ steps.cargoweek.outputs.week }}
       - name: Report failure
         if: failure()
         shell: bash
@@ -2100,20 +2069,9 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-w${{ steps.gradleweek.outputs.week }}
           restore-keys: gradle-${{ runner.os }}-
-      # Rust build cache (2026-12-07): compiling the Tauri crates from scratch took ~2.5 of the ~3.5 build minutes.
-      # One per week like the Gradle cache (saved by the week's first build, trimmed to the reusable dependencies by
-      # scripts/cargo-cache-trim.sh); apps share most crates, so a later app rebuilds only what differs.
-      - name: Restore the Rust build cache
-        id: cargo
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-android-w${{ steps.gradleweek.outputs.week }}
-          restore-keys: cargo-android-
+      # No Rust build cache (removed 2026-12-08): this job runs AI-written build code, which can steal the runner's
+      # cache token and plant next week's cache entry; every later app would then link the planted crates. A cache
+      # built by a trusted workflow is on branch feat/warm-cache (not merged).
       - name: Gradle mirror init script
         run: |
           mkdir -p ~/.gradle/init.d
@@ -2190,21 +2148,6 @@ jobs:
           test -n "$APK"
           cp "$APK" "apk/$(basename "$APK")"
           ls -la apk
-      - name: Trim the Rust build cache
-        id: cargotrim
-        if: success() && steps.cargo.outputs.cache-hit != 'true'
-        run: bash scripts/cargo-cache-trim.sh app/src-tauri/target 3 >> "$GITHUB_OUTPUT"
-      - name: Save the Rust build cache
-        if: success() && steps.cargotrim.outputs.save == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-android-w${{ steps.gradleweek.outputs.week }}
       - name: Report failure
         if: failure()
         run: scripts/pack-failed.sh android pack.log
