@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Generates one picture with AI through the prompt2app Worker (it holds the image service key; nothing here does).
 #
-# Usage:  gen-image.sh "<prompt>" <out.png> [1024x1024|1536x1024|1024x1536|auto] [reference.png|.jpg]
+# Usage:  gen-image.sh "<prompt>" <out.png> [1024x1024|1536x1024|1024x1536|auto] [reference.png|.jpg] [engine]
 # Env:    CALLBACK_URL, JOB_ID and CALLBACK_SECRET (build-app.yml) or GEN_IMAGE_TOKEN (dev session and the AI step of
 #         AI生剧: a token that only works for generating pictures for this one job; the AI there never sees
 #         CALLBACK_SECRET). With both set, CALLBACK_SECRET signs.
@@ -13,6 +13,9 @@
 # do not try again and generate no more pictures or AI clips in this run (reuse what exists, see the job's rules).
 # The optional reference picture (PNG or JPEG; larger ones are shrunk with Pillow) is sent as image_b64 so the new
 # picture keeps its look (the same character in every shot). Only some job kinds accept it; others answer 400.
+# Engine: the 5th argument or GEN_IMAGE_ENGINE (the argument wins); empty = the site's default image service. It is
+# sent as "engine" and the Worker decides which job kinds may use which engine (others answer 400). With an engine set,
+# the size may also be an aspect: 16:9, 9:16, 1:1, 4:3 or 3:4. A JPEG answer is saved as PNG (Pillow).
 # Signed like scripts/callback.sh: HMAC-SHA256 over "<unix time>.<nonce>.<body>".
 set -uo pipefail
 
@@ -20,10 +23,16 @@ prompt="${1:-}"
 out="${2:-}"
 size="${3:-1024x1024}"
 ref="${4:-}"
+engine="${5:-${GEN_IMAGE_ENGINE:-}}"
 if [ -z "$prompt" ] || [ -z "$out" ]; then
-  echo "usage: gen-image.sh \"<prompt>\" <out.png> [1024x1024|1536x1024|1024x1536|auto] [reference.png|.jpg]" >&2; exit 2
+  echo "usage: gen-image.sh \"<prompt>\" <out.png> [1024x1024|1536x1024|1024x1536|auto] [reference.png|.jpg] [engine]" >&2; exit 2
 fi
-case "$size" in 1024x1024|1536x1024|1024x1536|auto) ;; *) echo "size must be 1024x1024, 1536x1024 or 1024x1536" >&2; exit 2 ;; esac
+case "$engine" in ""|[a-z0-9]*) ;; *) echo "engine must be a lowercase name" >&2; exit 2 ;; esac
+case "$size" in
+  1024x1024|1536x1024|1024x1536|auto) ;;
+  16:9|9:16|1:1|4:3|3:4) [ -n "$engine" ] || { echo "an aspect as size needs an engine; use 1024x1024, 1536x1024 or 1024x1536" >&2; exit 2; } ;;
+  *) echo "size must be 1024x1024, 1536x1024 or 1024x1536" >&2; exit 2 ;;
+esac
 if [ -n "$ref" ] && [ ! -f "$ref" ]; then echo "reference picture not found: $ref" >&2; exit 2; fi
 if [ -z "${CALLBACK_URL:-}" ] || [ -z "${JOB_ID:-}" ] || { [ -z "${CALLBACK_SECRET:-}" ] && [ -z "${GEN_IMAGE_TOKEN:-}" ]; }; then
   echo "image generation is not available here (no job context): draw it yourself" >&2; exit 3
@@ -37,10 +46,12 @@ err=$(mktemp)
 # The body goes through a file: with a reference picture it is megabytes, too big for one command-line argument.
 bodyf=$(mktemp)
 trap 'rm -f "$bodyf"' EXIT
-python3 - "$prompt" "$size" "$ref" "$bodyf" <<'PY' || { rm -f "$err"; exit 2; }
+python3 - "$prompt" "$size" "$ref" "$bodyf" "$engine" <<'PY' || { rm -f "$err"; exit 2; }
 import base64, io, json, sys
-prompt, size, ref, dest = sys.argv[1:5]
+prompt, size, ref, dest, engine = sys.argv[1:6]
 body = {"prompt": prompt, "size": size}
+if engine:
+    body["engine"] = engine
 if ref:
     data = open(ref, "rb").read()
     is_png, is_jpg = data[:8] == b"\x89PNG\r\n\x1a\n", data[:3] == b"\xff\xd8\xff"
@@ -70,6 +81,12 @@ for attempt in 1 2; do
   code=$(curl -sS --max-time 300 -o "$tmp" -w '%{http_code}' -X POST "$url" \
     -H "content-type: application/json" "${auth[@]}" \
     --data-binary @"$bodyf" 2>"$err") || code=000
+  # A JPEG answer (some engines make only JPEG) becomes a PNG, so <out.png> is always a PNG.
+  if [ "$code" = 200 ] && head -c 3 "$tmp" | od -An -tx1 | tr -d ' \n' | grep -q '^ffd8ff$'; then
+    python3 -c 'import sys
+from PIL import Image
+im = Image.open(sys.argv[1]); im.load(); im.convert("RGB").save(sys.argv[1] + ".png", "PNG")' "$tmp" 2>>"$err" && mv "$tmp.png" "$tmp" || rm -f "$tmp.png"
+  fi
   if [ "$code" = 200 ] && head -c 8 "$tmp" | od -An -tx1 | tr -d ' \n' | grep -q '^89504e470d0a1a0a$'; then
     mv "$tmp" "$out"; rm -f "$err"
     # Drop text / metadata chunks now, so the AI生剧 source clean (video-clean.py) finds the same bytes later.
