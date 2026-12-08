@@ -294,7 +294,11 @@ jobs:
           if [ "$MODE" = "revise" ]; then
             mem=$(python3 ../scripts/memory.py restore "$JOB_ID" "$PWD" || echo none)
             echo "memory: $mem"
-            if [ "$mem" = restored ] || [ "$mem" = stale ]; then continue_args=(--continue); fi
+            if [ "$mem" = restored ] || [ "$mem" = stale ]; then
+              continue_args=(--continue)
+              # The task text is the same every round: name the new request, or the model may just repeat its last summary.
+              task="$(python3 ../scripts/request-note.py REQUEST.md)$task"
+            fi
             if [ "$mem" = stale ]; then
               task="Note: this conversation continues on a new machine, and the files are an earlier version than the one your last messages produced (that change was rolled back or the user went back to an older version). Edits you remember making may not be on disk: re-read the files you need before editing them. $task"
             fi

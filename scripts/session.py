@@ -40,6 +40,7 @@ Environment:
 import base64
 import hashlib
 import hmac
+import importlib
 import json
 import os
 import re
@@ -60,6 +61,7 @@ SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import publish  # noqa: E402  (file names, icon extraction, labels: the same as a normal run)
 import memory  # noqa: E402  (AI 对话记忆: the app's Claude Code conversation, kept between machines)
+request_note = importlib.import_module("request-note")  # noqa: E402  (names the new request in a continued conversation)
 import ai_error  # noqa: E402  (the AI service refused / did not answer: move to the next model)
 
 UUID = re.compile(r"^[0-9a-f-]{36}$")
@@ -624,6 +626,12 @@ class Session:
                       "already be partly edited by the previous attempt: look at git status / git diff and the files you "
                       "need before you go on.\n\n") + prompt
 
+    def read_request(self):
+        try:
+            return (self.work / "REQUEST.md").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
     def claude_once(self, prompt, raw_log, timeout, watch_activity):
         """One Claude Code run in work/ (stream-json appended to raw_log). --continue from the session's second run
         (or from the first, when the app's conversation was restored from an earlier machine)."""
@@ -633,6 +641,10 @@ class Session:
         if self.claude_runs > 0 and self.reset_note:
             prompt = self.reset_note + prompt
         self.reset_note = ""
+        if self.claude_runs > 0 and getattr(self, "new_request", False):
+            # Same task text every round: without the request in the prompt, a continued conversation (DeepSeek, GPT)
+            # may just repeat its last summary and change nothing (scripts/request-note.py).
+            prompt = request_note.note(self.read_request()) + prompt
         model = self.round_model or self.model
         # Claude and the gateway models (gpt-* / deepseek-*, scripts/ai-env.sh) never continue each other's conversation.
         engine = memory.engine_of(model)
@@ -929,7 +941,9 @@ class Session:
             raise RuntimeError("could not write REQUEST.md")
 
         self.jeecg_ref()
+        self.new_request = True  # claude_once names the new request when it continues a conversation
         self.claude(with_project_map(TASK, self.work), raw_log, CLAUDE_TIMEOUT, watch_activity=True)
+        self.new_request = False
         # The agent log is not printed (2026-12-06): this repository is public and it holds the user's request and code.
         self.report_usage(jid, raw_log)
 
