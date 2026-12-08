@@ -2178,6 +2178,20 @@ jobs:
       - name: Sign APK
         run: |
           BT=$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          mkdir -p out
+          # The user's own key: if the project's Gradle config signs the release APK with a real (non-debug)
+          # certificate, keep that signature. A debug signature (CN=Android Debug, which AI-written build scripts
+          # sometimes add) is a different random key on every runner, so it is replaced by ours like an unsigned APK.
+          SIGNED=$(find app/src-tauri/gen/android -path '*/outputs/apk/*' -name '*release*.apk' ! -name '*unsigned*' | head -1)
+          if [ -n "$SIGNED" ] && CERTS=$("$BT/apksigner" verify --print-certs "$SIGNED" 2>/dev/null); then
+            if ! printf '%s\n' "$CERTS" | grep -q "CN=Android Debug"; then
+              echo "release APK is signed with the project's own key: keeping it"
+              cp "$SIGNED" out/android.apk
+              printf '%s\n' "$CERTS" | grep -E "certificate (DN|SHA-256 digest)" || true
+              exit 0
+            fi
+            echo "release APK carries a debug signature: re-signing with the factory key"
+          fi
           # Fixed key (secrets, set 2026-12-07; backup kept off GitHub by the owner): every build of an app has the same
           # signature, so a new version installs over the old one and keeps the user's data. Without it: a random key.
           if [ -n "${KS_B64:-}" ]; then
@@ -2189,8 +2203,8 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Prompt2App" >/dev/null
           fi
           APK=$(find app/src-tauri/gen/android -name '*release*unsigned*.apk' | head -1)
+          APK=${APK:-$SIGNED}
           test -n "$APK"
-          mkdir -p out
           "$BT/zipalign" -f 4 "$APK" aligned.apk
           "$BT/apksigner" sign --ks ks.jks --ks-pass "pass:$PASS" --ks-key-alias app \
             --out out/android.apk aligned.apk
