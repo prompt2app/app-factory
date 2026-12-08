@@ -12,7 +12,7 @@ Environment:
   GITHUB_REPOSITORY, GH_TOKEN (used by the gh CLI)
   ARTIFACT_DIR (default: artifacts, filled by actions/download-artifact)
   MODE ("rebuild": PLATFORMS lists only the recompiled platforms; the source zip already is in the
-       release and is not uploaded again; the done callback says rebuild=true so the Worker merges;
+       release and is not uploaded again, unless PACK_CHANGED=true (打包设置 changed the icon / name); the done callback says rebuild=true so the Worker merges;
        "revise": only the code changed; windows/macos/android/mini-program did not build on purpose and are
        reported "unbuilt" (the user packages them later); the H5 website is built for the online preview)
 """
@@ -243,7 +243,9 @@ def main():
         files.extend(found)
 
     rebuild = mode == "rebuild"
-    upload = [f["name"] for f in files if not (rebuild and f["kind"] == "source-zip")]
+    # A pack with 打包设置 (new icon / name, PACK_CHANGED) changed the source: it replaces the one in the release.
+    keep_source = rebuild and os.environ.get("PACK_CHANGED", "") != "true"
+    upload = [f["name"] for f in files if not (keep_source and f["kind"] == "source-zip")]
     try:
         publish_release(job_id, slug, version, upload)
     except (subprocess.CalledProcessError, OSError) as err:

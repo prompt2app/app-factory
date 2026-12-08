@@ -1890,6 +1890,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       slug: ${{ steps.src.outputs.slug }}
+      pack_changed: ${{ steps.cfg.outputs.changed }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -1905,10 +1906,35 @@ jobs:
           if ! printf '%s' "$slug" | grep -Eq '^[a-z0-9-]{1,60}$'; then echo "::error::unexpected top folder in source.zip"; exit 1; fi
           unzip -l source.zip "$slug/app.json" >/dev/null || { echo "::error::app.json missing from source.zip"; exit 1; }
           echo "slug=$slug" >> "$GITHUB_OUTPUT"
+      # 打包设置 (the 打包 dialog: app icon / name): the Worker sends them as the request, one line
+      # "#p2a-pack-config {json}"; the icon is the job's private upload 1. Applied without AI (scripts/apply-pack-config.py);
+      # the changed source is published again (publish: PACK_CHANGED) so later 修改 start from it.
+      - name: Apply 打包设置
+        id: cfg
+        env:
+          REQUEST_B64: ${{ inputs.request_b64 }}
+          SLUG: ${{ steps.src.outputs.slug }}
+        run: |
+          req=$(printf '%s' "$REQUEST_B64" | base64 -d 2>/dev/null | head -c 4000 || true)
+          case "$req" in "#p2a-pack-config "*) ;; *) echo "no pack settings"; exit 0 ;; esac
+          printf '%s' "${req#\#p2a-pack-config }" > "$RUNNER_TEMP/pack-config.json"
+          scripts/callback.sh '{"status":"building","message":"正在换上新的应用图标。"}'
+          pic=""
+          if [ "${IMAGE_COUNT:-0}" != "0" ]; then
+            scripts/fetch-images.sh "$RUNNER_TEMP/pack-icon"
+            pic=$(ls "$RUNNER_TEMP"/pack-icon/ref-1.* 2>/dev/null | head -1)
+          fi
+          timeout 120 python3 -m pip install --quiet --break-system-packages pillow
+          out=$(python3 scripts/apply-pack-config.py source.zip "$SLUG" "$RUNNER_TEMP/pack-config.json" $pic)
+          printf '%s\n' "$out"
+          case "$out" in *"applied: "*) echo "changed=true" >> "$GITHUB_OUTPUT" ;; esac
       - uses: actions/upload-artifact@v4
         with: { name: source, path: source.zip, if-no-files-found: error }
       - name: Report failure
-        if: failure()
+        if: failure() && steps.cfg.outcome == 'failure'
+        run: scripts/callback.sh '{"status":"failed","message":"新的应用图标没能换上（图片打不开或格式不对），这次没有打包。请换一张 PNG 或 JPG 图片再试。"}'
+      - name: Report failure
+        if: failure() && steps.cfg.outcome != 'failure'
         run: scripts/callback.sh '{"status":"failed","message":"没有找到这个应用的源码，无法重新编译。"}'
 
   windows:
@@ -2455,6 +2481,7 @@ jobs:
       SLUG: ${{ needs.generate.outputs.slug || needs.nocode.outputs.slug || needs.ppt.outputs.slug || needs.doc.outputs.slug || needs.video.outputs.slug || needs.prepare.outputs.slug }}
       PLATFORMS: ${{ inputs.platforms }}
       MODE: ${{ inputs.mode }}
+      PACK_CHANGED: ${{ needs.prepare.outputs.pack_changed }}
       WINDOWS_RESULT: ${{ needs.windows.result }}
       MACOS_RESULT: ${{ needs.macos.result }}
       # The APK is only usable once signed: a failed or cancelled signing counts as the platform's result.
