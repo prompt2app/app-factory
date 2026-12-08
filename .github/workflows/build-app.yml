@@ -1357,6 +1357,12 @@ jobs:
           CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
         run: |
           mkdir -p work
+          # The private rules: outside the workspace, never printed; the AI reads them through $VIDEO_PACK.
+          python3 scripts/fetch-pack.py "$RUNNER_TEMP/vpack" video || { touch "$RUNNER_TEMP/pack-failed"; exit 1; }
+          echo "VIDEO_PACK=$RUNNER_TEMP/vpack" >> "$GITHUB_ENV"
+          # tier: anim / ai (AI生剧) or promo (AI宣传片: a code-rendered product video, needs a headless Chromium).
+          tier=$(python3 -c 'import json,sys; t=json.load(open(sys.argv[1])).get("tier",""); print(t if t in ("anim","ai","promo") else "anim")' "$RUNNER_TEMP/vpack/settings.json")
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
           if [ "$MODE" = "revise" ]; then
             printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
             printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::bad version"; exit 1; }
@@ -1366,8 +1372,13 @@ jobs:
             unzip -q "$RUNNER_TEMP/parent.zip" -d "$RUNNER_TEMP/parent"
             cp -R "$RUNNER_TEMP/parent/$top/." work/
             {
-              printf '# 修改已有的短剧（见 CLAUDE.md 里修改已有短剧的部分）\n\n'
-              printf '工作目录里是上一版的 script.md、storyboard.json、characters/、keyframes/、clips/。按下面的要求修改，只重做改到的镜头，版本号是 %s。\n\n' "$VERSION"
+              if [ "$tier" = "promo" ]; then
+                printf '# 修改已有的宣传片（见 CLAUDE.md 里「修改」一节）\n\n'
+                printf '工作目录里是上一版的 script.md、app.json、README.md（真人讲解还有 people/）。按下面的要求修改后重新做整支片子，版本号是 %s。\n\n' "$VERSION"
+              else
+                printf '# 修改已有的短剧（见 CLAUDE.md 里修改已有短剧的部分）\n\n'
+                printf '工作目录里是上一版的 script.md、storyboard.json、characters/、keyframes/、clips/。按下面的要求修改，只重做改到的镜头，版本号是 %s。\n\n' "$VERSION"
+              fi
               printf '## 修改要求（现在做）\n\n'
               printf '%s' "$REQUEST_B64" | base64 -d
               printf '\n\n## 之前的需求（已经做完，仅供参考）\n\n'
@@ -1379,9 +1390,6 @@ jobs:
             printf '%s' "$REQUEST_B64" | base64 -d > work/REQUEST.md
           fi
           cp work/REQUEST.md work/REQUEST.orig.md 2>/dev/null || true
-          # The private rules: outside the workspace, never printed; the AI reads them through $VIDEO_PACK.
-          python3 scripts/fetch-pack.py "$RUNNER_TEMP/vpack" video || { touch "$RUNNER_TEMP/pack-failed"; exit 1; }
-          echo "VIDEO_PACK=$RUNNER_TEMP/vpack" >> "$GITHUB_ENV"
           # Recorded before the AI runs (it is the same user and could edit the pack): every later use of the pack
           # checks a copy against this (scripts/pack-guard.py).
           echo "pack_sum=$(python3 scripts/pack-guard.py digest "$RUNNER_TEMP/vpack")" >> "$GITHUB_OUTPUT"
@@ -1411,6 +1419,15 @@ jobs:
               esac
             done
           fi
+
+      # AI宣传片: the pack's render.py draws every frame in headless Chromium (Playwright); numpy / scipy for the voice,
+      # music and mouth data. Before the runner is locked (the browser's system libraries need sudo).
+      - name: Tools for AI宣传片 (Playwright, Chromium)
+        if: steps.prep.outputs.tier == 'promo'
+        run: |
+          timeout 600 python3 -m pip install --quiet --break-system-packages playwright numpy scipy imageio-ffmpeg || { touch "$RUNNER_TEMP/tools-failed"; exit 1; }
+          timeout 600 python3 -m playwright install --with-deps chromium >/dev/null || { touch "$RUNNER_TEMP/tools-failed"; exit 1; }
+          python3 -c "import playwright, numpy, scipy; print('promo tools ok')"; date +%T
 
       - name: Resolve model
         id: model
@@ -1499,6 +1516,7 @@ jobs:
           CLAUDE_MODEL: ${{ steps.model.outputs.model }}
           FALLBACK_MODELS: ${{ steps.model.outputs.fallbacks }}
           MODE: ${{ inputs.mode }}
+          TIER: ${{ steps.prep.outputs.tier }}
           LIVE_CODE: "0"  # no live code pane: the workspace may hold copies of the rules until the leak check
           CALLBACK_SECRET_FILE: ${{ steps.keys.outputs.file }}
         run: |
@@ -1508,6 +1526,12 @@ jobs:
           task="Read CLAUDE.md and REQUEST.md (and every uploaded document and picture it lists), then make the short drama exactly as CLAUDE.md requires, step by step, and check the result as it says."
           if [ "$MODE" = "revise" ]; then
             task="Read CLAUDE.md and REQUEST.md. The workspace holds the previous version of the short drama: apply the change request, redo only what it changes and reuse the rest, rebuild the video, check it as CLAUDE.md says, and update README.md and app.json (version from REQUEST.md)."
+          fi
+          if [ "$TIER" = "promo" ]; then
+            task="Read CLAUDE.md and REQUEST.md (and every uploaded document and picture it lists), then make the product promo video exactly as CLAUDE.md requires, step by step, and check the result as it says."
+            if [ "$MODE" = "revise" ]; then
+              task="Read CLAUDE.md and REQUEST.md. The workspace holds the previous version of the promo video (script.md, app.json, README.md, people/): apply the change request, rebuild the whole video as CLAUDE.md says (reuse people/), check it, and update script.md, README.md and app.json (version from REQUEST.md)."
+            fi
           fi
           rm -f ../agent.stop; touch ../agent.raw.log
           # The watcher (it holds the key, in memory only) also sends claude-run.sh's AI-service reports, which
@@ -1771,7 +1795,7 @@ jobs:
           if mode == "revise" and v:
               d["version"] = v
           d.setdefault("version", "1.0.0")
-          d["category"] = "短剧"
+          d["category"] = "宣传片" if d.get("tier") == "promo" else "短剧"
           json.dump(d, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           PYV
           git -c core.hooksPath=/dev/null checkout -q "$GITHUB_SHA" -- scripts

@@ -15,6 +15,7 @@ Kept:
   top level      app.json, README.md, REQUEST.md, script.md, storyboard.json (regular files)
   characters/    *.png, *.jpg, *.jpeg, *.webp
   keyframes/     the same
+  people/        the same (AI宣传片: the AI-made presenter pictures a revise reuses)
   refs/          the same: the uploads the AI used (a revise reuses them), only the folder's own files; refs/private/
                  (photos of real people) and every other sub-folder is deleted. scripts/video-refs.py runs first and
                  keeps only unchanged copies of uploads that are not marked 「真人」.
@@ -37,7 +38,7 @@ import zlib
 from pathlib import Path
 
 TOP = {"app.json", "README.md", "REQUEST.md", "script.md", "storyboard.json"}
-PICTURE_DIRS = ("characters", "keyframes", "refs")  # sub-folders (refs/private) are removed
+PICTURE_DIRS = ("characters", "keyframes", "refs", "people")  # sub-folders (refs/private) are removed; people/: AI宣传片
 PICTURE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
 SAFE_CHUNKS = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"pHYs", b"sBIT", b"bKGD"}
 SAFE_MAX = 1024  # bytes of any kept chunk other than IDAT
