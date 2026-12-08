@@ -101,6 +101,37 @@ bash "$GEN_IMAGE" "<detailed prompt>" <out.png> [1024x1024|1536x1024|1024x1536]
   project sits next to it, the Tauri tooling must ignore it (no workspace entry; `tsconfig` `include`
   only `src`).
 
+### Starting the Tauri project: use the template (unless the user named another stack)
+`../templates/tauri-app/` is a ready, verified Tauri 2 project with no UI framework: Vite + TypeScript, `src-tauri/`
+with tauri 2.13 + tauri-plugin-opener + serde, a pinned `Cargo.lock`, `pnpm-workspace.yaml` (esbuild allowed), a
+strict CSP and relative asset paths. It already passes `pnpm install`, `pnpm build`, `cargo build`, `cargo test` and
+`cargo clippy -- -D warnings`, and its Rust dependencies are the ones the factory has pre-compiled, so your first
+`cargo build` only compiles your own code (plus any plugin you add).
+- **When there is no Tauri project yet:** start with one command, `cp -R ../templates/tauri-app/. .`, then rename
+  it in one pass: `package.json` `name`; `src-tauri/Cargo.toml` package `name` and `[lib] name` (`<slug>_lib`, and the
+  same name in `src-tauri/src/main.rs`); `tauri.conf.json` `productName`, window `title`, `identifier`
+  (`dev.prompt2app.<slug>`); `index.html` `<title>` and `lang`. Keep the versions in `Cargo.lock`. Add the UI
+  framework you choose (Vue, React, Svelte, … or none) with `pnpm add`, and plugins as
+  `../templates/TAURI-PLUGINS.md` shows.
+- **Do not use the template** when the request names a different stack for this part of the app (another
+  framework or language for the desktop / mobile app, or a project layout of its own): follow the request instead.
+  Choosing a front-end framework (Vue, React, …) is not a different stack: copy the template and add it.
+- A revision whose app already has `src-tauri/` keeps its own project; never copy the template over it.
+
+### This machine (do not explore it)
+Everything you need is installed; do not spend steps probing it (`printenv`, `ls /opt`, `which …`, version checks,
+looking for caches, SDKs or Gradle files):
+- Node 22, pnpm 10, npm; Rust stable with clippy and the Linux system libraries Tauri needs (webkit2gtk etc.).
+  Rust dependencies and the pnpm / npm stores are pre-filled from the factory's cache when available.
+- No Android SDK work here: the factory builds the APK later, and checks Android plugin code itself. Do not run
+  `tauri android init/build`, Gradle or a Kotlin compiler.
+- **Tauri plugin APIs: read `../templates/TAURI-PLUGINS.md`** (verified Rust init, permission ids and JS calls for
+  dialog, store, fs, http, notification, opener, os, clipboard, SQLite, global shortcut, autostart, geolocation).
+  Do not download library sources from GitHub / crates.io / npm and do not search `~/.cargo/registry` or
+  `node_modules` to learn an API that file covers.
+- Prefer an official plugin over native code: write a custom plugin with Kotlin / Swift only when no official
+  plugin can do the feature (e.g. notifications, timers, files, dialogs, location are all covered).
+
 ## Requirement documents (only if `requirements/` exists)
 
 The user uploaded one or more documents that describe the app (`requirements/doc-1.pdf`, `doc-2.docx`,
@@ -238,7 +269,8 @@ The source zip goes to people who will develop, host and hand over the app. Besi
    If the app needs the operating system (files, folders, clipboard, notifications, tray,
    global shortcuts, processes, network, system settings, hardware info, audio…), implement it
    for real in Rust (Tauri commands / plugins) — not by pretending in the UI.
-2. **Stack:** Tauri 2 (Rust) + Vite + TypeScript frontend (React allowed). One codebase for
+2. **Stack:** Tauri 2 (Rust) + Vite + TypeScript frontend (React, Vue or none; start from the template, see
+   "Starting the Tauri project"). One codebase for
    desktop and mobile:
    - `src-tauri/src/lib.rs` has `#[cfg_attr(mobile, tauri::mobile_entry_point)] pub fn run()`.
    - Desktop-only features (tray, global shortcut, window management, shell commands, etc.)
@@ -283,7 +315,7 @@ The source zip goes to people who will develop, host and hand over the app. Besi
    Fix every error and warning yourself and re-run until clean. Do not stop while anything fails.
    **pnpm build scripts (important):** pnpm 10+ refuses to run dependency install scripts unless
    they are allowed, and `pnpm install` then fails with `ERR_PNPM_IGNORED_BUILDS`. Before the
-   first install, create `pnpm-workspace.yaml` containing:
+   first install, create `pnpm-workspace.yaml` (the template already has it) containing:
    ```yaml
    onlyBuiltDependencies:
      - esbuild
