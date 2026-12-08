@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Before the weekly Rust build cache (build-app.yml, android / windows) is saved: keeps only what the next app can
+# Before the warm Rust build cache is packed (scripts/warm-cache.sh, warm-caches.yml): keeps only what the next app can
 # reuse (compiled dependencies: deps/, build/, .fingerprint/ of every profile dir) and drops this app's own outputs
 # (bundles, installers, the app's binaries and .so files, incremental data). Prints save=true when the rest is small
 # enough to cache (under $2 GB), for $GITHUB_OUTPUT.

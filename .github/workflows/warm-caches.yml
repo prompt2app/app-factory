@@ -1,0 +1,155 @@
+# Warm build caches for build-app.yml, published as assets of the release factory-warm-cache (scripts/warm-cache.sh).
+#
+# Why a release and not actions/cache: the jobs of build-app.yml run AI-written code (build.rs, Gradle plugins, npm
+# install scripts; the generate job runs the AI itself). Such code can read the runner's ACTIONS_RUNTIME_TOKEN and
+# save a cache entry under any key that does not exist yet, which a later build would then restore (a poisoned
+# compiler output ends up in a user's installer). Release assets can only be written with contents: write, which is
+# given here to the publish job alone; the build jobs below run only this repository's code and the template project
+# (plus crates.io / npm packages it depends on), and none of them restores any actions/cache entry.
+#
+# build-app.yml only reads (scripts/fetch-warm-cache.sh): gen-linux in the generate job (cargo target dir outside
+# the app folder + cargo registry + pnpm store + npm cache), android and windows in those jobs (src-tauri/target).
+# Each asset is named warm-<platform>-rustc-<version>-<hash>-<ISO week>-r<run id>.<part>.tar.zst and its sha256 is
+# a "sha256 <hex> <asset>" line of the release body; only the newest set per platform is kept.
+name: warm-caches
+run-name: warm build caches
+
+on:
+  schedule:
+    - cron: "20 0 * * 1"  # Monday 00:20 UTC
+    - cron: "20 0 * * 5"  # Friday 00:20 UTC: a new Rust stable comes out on a Thursday (artifacts are per rustc)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-caches
+  cancel-in-progress: false
+
+jobs:
+  # The generate job of build-app.yml: debug builds, tests, clippy and the Windows type check of the template
+  # with common plugin sets, into the CARGO_TARGET_DIR that job uses.
+  gen-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      # Same packages as "System dependencies (Tauri 2 on Linux)" in build-app.yml (keep them in step).
+      - name: System dependencies (Tauri 2 on Linux)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev \
+            libssl-dev libayatana-appindicator3-dev librsvg2-dev python3-pil
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - name: Build the variants
+        run: |
+          export CARGO_TARGET_DIR="$HOME/p2a-target"  # the generate job's (build-app.yml)
+          bash scripts/warm-cache.sh build gen-linux "$GITHUB_WORKSPACE/work"
+      - name: Pack
+        env:
+          WARM_PROJECT: ${{ github.workspace }}/work
+        run: bash scripts/warm-cache.sh pack gen-linux "$HOME/p2a-target" "$RUNNER_TEMP/warm-out"
+      - uses: actions/upload-artifact@v4
+        with: { name: warm-gen-linux, path: "${{ runner.temp }}/warm-out/*", if-no-files-found: error, retention-days: 1, compression-level: 0 }
+
+  # The android job of build-app.yml: release APK builds (aarch64) into app/src-tauri/target, same setup.
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      NDK_VERSION: "27.2.12479018"  # as in build-app.yml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      # As "Install SDK, NDK and build tools" in build-app.yml (keep them in step).
+      - name: Install SDK, NDK and build tools
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKM" || SDKM=$(command -v sdkmanager)
+          yes | "$SDKM" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SDKM" --sdk_root="$SDK" --install "ndk;${NDK_VERSION}" "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" >/dev/null
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "NDK_HOME=$SDK/ndk/${NDK_VERSION}"
+          } >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "aarch64-linux-android" }
+      # The Gradle mirror of build-app.yml (repo.maven.apache.org answers 429 to runner IPs). No Gradle cache here:
+      # actions/cache entries can be written by build-app.yml's jobs, and nothing here may restore one.
+      - name: Gradle mirror init script
+        run: |
+          mkdir -p ~/.gradle/init.d
+          printf '%s\n' \
+            "def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'" \
+            "beforeSettings { s -> s.pluginManagement.repositories { maven { url mirror }; gradlePluginPortal(); google() } }" \
+            "allprojects { buildscript.repositories { maven { url mirror } }; repositories { maven { url mirror } } }" \
+            "settingsEvaluated { s -> s.dependencyResolutionManagement.repositories { maven { url mirror } } }" \
+            > ~/.gradle/init.d/mirror.gradle
+          # As "Gradle compileSdk init script" in build-app.yml: plugin library modules compile against API 36.
+          printf '%s\n' \
+            "allprojects { p -> p.afterEvaluate {" \
+            "  if (!p.plugins.hasPlugin('com.android.library')) return" \
+            "  def a = p.extensions.findByName('android')" \
+            "  if (a != null && (a.compileSdk == null || a.compileSdk < 36)) a.compileSdk = 36" \
+            "} }" \
+            > ~/.gradle/init.d/compile-sdk.gradle
+      - name: Build the variants
+        run: bash scripts/warm-cache.sh build android "$GITHUB_WORKSPACE/app"
+      - name: Pack
+        env:
+          WARM_PROJECT: ${{ github.workspace }}/app
+        run: bash scripts/warm-cache.sh pack android "$GITHUB_WORKSPACE/app/src-tauri/target" "$RUNNER_TEMP/warm-out"
+      - uses: actions/upload-artifact@v4
+        with: { name: warm-android, path: "${{ runner.temp }}/warm-out/*", if-no-files-found: error, retention-days: 1, compression-level: 0 }
+
+  # The windows job of build-app.yml: release builds into app/src-tauri/target.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the variants
+        run: bash scripts/warm-cache.sh build windows "$GITHUB_WORKSPACE/app"
+      - name: Pack
+        env:
+          WARM_PROJECT: ${{ github.workspace }}/app
+        run: bash scripts/warm-cache.sh pack windows "$GITHUB_WORKSPACE/app/src-tauri/target" "$RUNNER_TEMP/warm-out"
+      - uses: actions/upload-artifact@v4
+        with: { name: warm-windows, path: "${{ runner.temp }}/warm-out/*", if-no-files-found: error, retention-days: 1, compression-level: 0 }
+
+  # The only job that can write the release. It runs no build: it checks out this repository and uploads the files.
+  publish:
+    needs: [gen-linux, android, windows]
+    if: ${{ !cancelled() && (needs.gen-linux.result == 'success' || needs.android.result == 'success' || needs.windows.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: warm-*, path: warm, merge-multiple: true }
+      - name: Upload to the release factory-warm-cache
+        run: bash scripts/warm-cache.sh publish warm

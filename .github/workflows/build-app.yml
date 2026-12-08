@@ -119,6 +119,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: steps.plan.outputs.desktop == 'true'
         with: { components: clippy }
+      # Warm build cache (2026-12-08): the template's compiled dependencies (debug, test, clippy and the Windows type
+      # check), the cargo registry, the pnpm store and npm's cache, from the release factory-warm-cache that
+      # .github/workflows/warm-caches.yml builds from this repository's code (scripts/fetch-warm-cache.sh checks the
+      # sha256). Restore only: this job runs the AI and the code it writes, so it never saves any cache. Cargo builds
+      # into $HOME/p2a-target for every later step (the AI's and the gates'); it is outside work/, so it never
+      # reaches the source zip.
+      - name: Warm build cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP: ${{ steps.plan.outputs.desktop }}
+        run: |
+          if [ "$DESKTOP" = "true" ]; then
+            echo "CARGO_TARGET_DIR=$HOME/p2a-target" >> "$GITHUB_ENV"
+            bash scripts/fetch-warm-cache.sh gen-linux "$HOME/p2a-target" "target cargo pnpm npm"
+          else
+            bash scripts/fetch-warm-cache.sh gen-linux "$HOME/p2a-target" "npm"
+          fi
 
       - name: Prepare workspace
         env:
@@ -1933,24 +1950,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: dtolnay/rust-toolchain@stable
-      - name: Week for the Rust cache
-        id: cargoweek
-        shell: bash
-        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
-      # Rust build cache (2026-12-07): compiling the Tauri crates from scratch took ~2.5 of the ~3.5 build minutes.
-      # One per week like the Gradle cache (saved by the week's first build, trimmed to the reusable dependencies by
-      # scripts/cargo-cache-trim.sh); apps share most crates, so a later app rebuilds only what differs.
+      # Rust build cache: compiling the Tauri crates from scratch took ~2.5 of the ~3.5 build minutes. Restored from
+      # the release factory-warm-cache (.github/workflows/warm-caches.yml, scripts/fetch-warm-cache.sh), never saved
+      # here: this job runs the app's build scripts, which could otherwise write a poisoned cache (2026-12-08).
       - name: Restore the Rust build cache
-        id: cargo
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-windows-w${{ steps.cargoweek.outputs.week }}
-          restore-keys: cargo-windows-
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-warm-cache.sh windows app/src-tauri/target "target cargo"
       - name: Build installers
         shell: bash
         working-directory: app
@@ -1967,22 +1974,6 @@ jobs:
           mkdir -p out
           find app/src-tauri/target -path '*/bundle/*' -name '*-setup.exe' -exec cp {} out/ \;
           ls -la out
-      - name: Trim the Rust build cache
-        id: cargotrim
-        if: success() && steps.cargo.outputs.cache-hit != 'true'
-        shell: bash
-        run: bash scripts/cargo-cache-trim.sh app/src-tauri/target 3 >> "$GITHUB_OUTPUT"
-      - name: Save the Rust build cache
-        if: success() && steps.cargotrim.outputs.save == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-windows-w${{ steps.cargoweek.outputs.week }}
       - name: Report failure
         if: failure()
         shell: bash
@@ -2100,20 +2091,13 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-w${{ steps.gradleweek.outputs.week }}
           restore-keys: gradle-${{ runner.os }}-
-      # Rust build cache (2026-12-07): compiling the Tauri crates from scratch took ~2.5 of the ~3.5 build minutes.
-      # One per week like the Gradle cache (saved by the week's first build, trimmed to the reusable dependencies by
-      # scripts/cargo-cache-trim.sh); apps share most crates, so a later app rebuilds only what differs.
+      # Rust build cache: compiling the Tauri crates from scratch took ~2.5 of the ~3.5 build minutes. Restored from
+      # the release factory-warm-cache (.github/workflows/warm-caches.yml, scripts/fetch-warm-cache.sh), never saved
+      # here: this job runs the app's build scripts, which could otherwise write a poisoned cache (2026-12-08).
       - name: Restore the Rust build cache
-        id: cargo
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-android-w${{ steps.gradleweek.outputs.week }}
-          restore-keys: cargo-android-
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-warm-cache.sh android app/src-tauri/target "target cargo"
       - name: Gradle mirror init script
         run: |
           mkdir -p ~/.gradle/init.d
@@ -2190,21 +2174,6 @@ jobs:
           test -n "$APK"
           cp "$APK" "apk/$(basename "$APK")"
           ls -la apk
-      - name: Trim the Rust build cache
-        id: cargotrim
-        if: success() && steps.cargo.outputs.cache-hit != 'true'
-        run: bash scripts/cargo-cache-trim.sh app/src-tauri/target 3 >> "$GITHUB_OUTPUT"
-      - name: Save the Rust build cache
-        if: success() && steps.cargotrim.outputs.save == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-android-w${{ steps.gradleweek.outputs.week }}
       - name: Report failure
         if: failure()
         run: scripts/pack-failed.sh android pack.log
