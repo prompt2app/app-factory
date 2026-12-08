@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Compiles the app's own Android plugin modules (Kotlin / Java under src-tauri/**/android/) without building the app:
-# no Rust for Android, no APK.
+# Compiles the app's own Android plugin modules (Kotlin / Java under src-tauri/**/android/) without building the app
+# (no APK), after a type check of its Android-only Rust code (scripts/android-rust-check.sh).
 #
 # Usage:  scripts/android-check.sh <project-dir>
 # Exit:   0  passed, or nothing to check (no Android module of the app's own), or the toolchain / network failed (a
 #            warning: the factory's own trouble must never fail the user's change)
-#         1  an Android module of the app does not compile; the errors are on stdout
+#         1  an Android module or the Android-only Rust code of the app does not compile; the errors are on stdout
 #
 # Why: the factory builds and tests on Linux and a 修改 compiles no Android code at all; a Tauri plugin's Kotlin is
 # compiled first when the user packages the APK (2026-12-07: CameraPlugin.kt used an undefined `chooseLocation`, the
@@ -26,6 +26,13 @@ dir="${1:?usage: android-check.sh <project-dir>}"
 dir="$(cd "$dir" && pwd)"
 src="$dir/src-tauri"
 [ -f "$src/Cargo.toml" ] && [ -f "$src/tauri.conf.json" ] || { echo "android-check: no Tauri project, nothing to check"; exit 0; }
+
+# First the app's Android-only Rust code (#[cfg(target_os = "android")], JNI): scripts/android-rust-check.sh, which
+# returns at once for an app without any.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+rust_out=$(bash "$here/android-rust-check.sh" "$dir" 2>&1); rust_rc=$?
+printf '%s\n' "$rust_out"
+[ $rust_rc -eq 0 ] || exit 1
 
 # The app's own Android modules: <somewhere under src-tauri>/android/build.gradle(.kts), never the generated app.
 mods=()
