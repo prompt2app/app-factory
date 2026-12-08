@@ -2175,14 +2175,58 @@ jobs:
             echo "android build attempt $i failed; retrying in $((i*30))s"; sleep $((i*30))
           done
           exit 1
+      # No signing here: this job runs AI-written build code (Gradle plugins, beforeBuildCommand, npm scripts) that
+      # could leave a process behind to read a key written to disk later in the same job. The factory key only
+      # ever reaches the sign-android job, which runs none of the app's code.
+      - name: Collect the APK for signing
+        run: |
+          mkdir -p apk
+          APK=$(find app/src-tauri/gen/android -path '*/outputs/apk/*' -name '*release*unsigned*.apk' | head -1)
+          [ -n "$APK" ] || APK=$(find app/src-tauri/gen/android -path '*/outputs/apk/*' -name '*release*.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" "apk/$(basename "$APK")"
+          ls -la apk
+      - name: Trim the Rust build cache
+        id: cargotrim
+        if: success() && steps.cargo.outputs.cache-hit != 'true'
+        run: bash scripts/cargo-cache-trim.sh app/src-tauri/target 3 >> "$GITHUB_OUTPUT"
+      - name: Save the Rust build cache
+        if: success() && steps.cargotrim.outputs.save == 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            app/src-tauri/target
+          key: cargo-android-w${{ steps.gradleweek.outputs.week }}
+      - name: Report failure
+        if: failure()
+        run: scripts/pack-failed.sh android pack.log
+      - uses: actions/upload-artifact@v4
+        with: { name: apk-unsigned, path: apk/*, if-no-files-found: error, retention-days: 1 }
+
+  # Signs the APK built by the android job. Runs no code from the app (only this repository's checkout and the
+  # APK file), so the factory keystore never shares a machine with AI-written build scripts.
+  sign-android:
+    needs: [generate, prepare, android]
+    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk-unsigned, path: apk }
       - name: Sign APK
         run: |
-          BT=$(find "$ANDROID_SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          BT=$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           mkdir -p out
           # The user's own key: if the project's Gradle config signs the release APK with a real (non-debug)
           # certificate, keep that signature. A debug signature (CN=Android Debug, which AI-written build scripts
           # sometimes add) is a different random key on every runner, so it is replaced by ours like an unsigned APK.
-          SIGNED=$(find app/src-tauri/gen/android -path '*/outputs/apk/*' -name '*release*.apk' ! -name '*unsigned*' | head -1)
+          SIGNED=$(find apk -name '*.apk' ! -name '*unsigned*' | head -1)
           if [ -n "$SIGNED" ] && CERTS=$("$BT/apksigner" verify --print-certs "$SIGNED" 2>/dev/null); then
             if ! printf '%s\n' "$CERTS" | grep -q "CN=Android Debug"; then
               echo "release APK is signed with the project's own key: keeping it"
@@ -2202,7 +2246,7 @@ jobs:
             keytool -genkeypair -keystore ks.jks -storepass "$PASS" -keypass "$PASS" -alias app \
               -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Prompt2App" >/dev/null
           fi
-          APK=$(find app/src-tauri/gen/android -name '*release*unsigned*.apk' | head -1)
+          APK=$(find apk -name '*unsigned*.apk' | head -1)
           APK=${APK:-$SIGNED}
           test -n "$APK"
           "$BT/zipalign" -f 4 "$APK" aligned.apk
@@ -2213,24 +2257,9 @@ jobs:
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      - name: Trim the Rust build cache
-        id: cargotrim
-        if: success() && steps.cargo.outputs.cache-hit != 'true'
-        run: bash scripts/cargo-cache-trim.sh app/src-tauri/target 3 >> "$GITHUB_OUTPUT"
-      - name: Save the Rust build cache
-        if: success() && steps.cargotrim.outputs.save == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            app/src-tauri/target
-          key: cargo-android-w${{ steps.gradleweek.outputs.week }}
       - name: Report failure
         if: failure()
-        run: scripts/pack-failed.sh android pack.log
+        run: scripts/pack-failed.sh android none
       - uses: actions/upload-artifact@v4
         with: { name: bin-android, path: out/*, if-no-files-found: error }
 
@@ -2414,8 +2443,8 @@ jobs:
   early-android:
     # Publishes this platform's files right away so they can be downloaded while other platforms still build.
     # A separate job: the build job runs AI-written code and must not hold a token that can write releases.
-    needs: [generate, prepare, android]
-    if: ${{ !cancelled() && needs.android.result == 'success' }}
+    needs: [generate, prepare, sign-android]
+    if: ${{ !cancelled() && needs.sign-android.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -2467,7 +2496,7 @@ jobs:
 
   publish:
     # early-*: wait for them so they never race publish.py on creating the release.
-    needs: [generate, nocode, ppt, doc, video, prepare, windows, macos, android, web, webpreview, early-windows, early-macos, early-android, early-web]
+    needs: [generate, nocode, ppt, doc, video, prepare, windows, macos, android, sign-android, web, webpreview, early-windows, early-macos, early-android, early-web]
     # !cancelled(): a run the user cancelled must not publish or send a misleading done callback.
     if: ${{ !cancelled() && ((needs.generate.result == 'success' && needs.generate.outputs.refused != 'true') || (needs.nocode.result == 'success' && needs.nocode.outputs.refused != 'true') || (needs.ppt.result == 'success' && needs.ppt.outputs.refused != 'true') || (needs.doc.result == 'success' && needs.doc.outputs.refused != 'true') || (needs.video.result == 'success' && needs.video.outputs.refused != 'true') || needs.prepare.result == 'success') }}
     runs-on: ubuntu-24.04
@@ -2481,7 +2510,8 @@ jobs:
       MODE: ${{ inputs.mode }}
       WINDOWS_RESULT: ${{ needs.windows.result }}
       MACOS_RESULT: ${{ needs.macos.result }}
-      ANDROID_RESULT: ${{ needs.android.result }}
+      # The APK is only usable once signed: a failed or cancelled signing counts as the platform's result.
+      ANDROID_RESULT: ${{ needs.android.result == 'success' && needs.sign-android.result || needs.android.result }}
       WEB_RESULT: ${{ needs.web.result }}
     steps:
       - uses: actions/checkout@v4
