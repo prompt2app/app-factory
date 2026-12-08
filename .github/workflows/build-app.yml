@@ -1327,13 +1327,13 @@ jobs:
           path: ~/apt-debs
           key: office-debs-video-${{ steps.debweek.outputs.week }}
           restore-keys: office-debs-video-
-      - name: Tools (ffmpeg, CJK fonts, edge-tts)
+      - name: Tools (ffmpeg, CJK fonts, edge-tts, numpy)
         run: |
           echo "::group::apt"
           # poppler-utils / pandoc turn uploaded pdf / docx scripts into text.
           scripts/office-tools.sh ffmpeg fonts-noto-cjk poppler-utils pandoc || { touch "$RUNNER_TEMP/tools-failed"; exit 1; }
           echo "::endgroup::"
-          timeout 300 python3 -m pip install --quiet --break-system-packages edge-tts pillow || { touch "$RUNNER_TEMP/tools-failed"; exit 1; }
+          timeout 300 python3 -m pip install --quiet --break-system-packages edge-tts pillow numpy || { touch "$RUNNER_TEMP/tools-failed"; exit 1; }
           ffmpeg -hide_banner -version | head -1; date +%T
           fc-cache -f >/dev/null
       - name: Save cached .debs
