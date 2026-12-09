@@ -355,6 +355,44 @@ The source zip goes to people who will develop, host and hand over the app. Besi
 7. **Ambiguity:** you cannot ask questions. Make sensible product decisions, prefer the
    complete version of the feature, and list your assumptions at the end of `README.md`.
 
+### Android (Tauri): dropdowns and file export
+
+The same front end runs on desktop, on Android and in the browser preview. These two rules apply to every Tauri
+app that targets `android`.
+
+- **Dropdowns on phones: no native `<select>`.** Android's WebView draws `<select>` as the system single-choice
+  dialog: it cannot be styled and looks foreign to the app. On phones (`isPhoneUi()`: Android / iOS user agent, or a
+  touch-only screen) every choice list uses the app's own bottom sheet. Copy `../templates/tauri-ui/option-sheet.ts`
+  to `src/ui/option-sheet.ts` (no dependencies) and call `await pickOption({ title, options, value })`; it resolves to
+  the chosen value, or `null` when cancelled. The field shows the current option's label with a chevron, styled like
+  the app's other inputs. In Vue / React, wrap this in one `SelectField` component: native `<select>` on desktop, the
+  field + `pickOption` on phones, and use it everywhere instead of a raw `<select>`. Keep the native `<select>` on
+  desktop (Windows / macOS / Linux): it is correct there, style it with the app's CSS. Multi-choice lists and
+  searchable pickers are not in `option-sheet.ts`: build them as a sheet with the same look (checkboxes or a search
+  box inside it). Never use the system dialog for them.
+- **Export, backup and save: the system save dialog, never a guessed path.** On Android, `downloadDir()`,
+  `documentDir()`, `BaseDirectory.Download` / `Document` / `Public`, `dirs::download_dir()` and any `/sdcard`,
+  `/storage/emulated/...` or `/data/data/...` path are wrong: Tauri resolves them to the app's own folder
+  (`Android/data/<id>/files/Download`), which does not exist until something creates it, and the user cannot find it in
+  their file manager. Writing there fails with `No such file or directory (os error 2)` (2026-12-09: a 「导出备份」 button
+  on a phone). Write the file like this (APIs and permission ids verified in `../templates/TAURI-PLUGINS.md`,
+  section "Export and restore on Android"):
+  1. Build the content in the front end. If Rust makes it, Rust returns the string or bytes and does not write the file.
+  2. `const target = await save({ defaultPath: "备份.json", filters: [{ name: "JSON", extensions: ["json"] }] })`
+     (`@tauri-apps/plugin-dialog`). `null` means cancelled, on Android too.
+  3. `await writeTextFile(target, text)` (or `writeFile(target, bytes)`) from `@tauri-apps/plugin-fs`, called from the
+     front end with the returned string as the path. On Android the string is a `content://` URI, which plugin-fs
+     writes through the ContentResolver. Never pass it to `std::fs` / `File::create` in Rust, never `join` it onto a
+     directory, never create or write a second copy in an app folder.
+  4. Restore: `open({ filters: [...] })`, then `readTextFile(picked)` the same way.
+  5. Capabilities: `dialog:default` (it includes save and open), `fs:allow-write-text-file` (or `fs:allow-write-file`
+     for binary), `fs:allow-read-text-file` for restore. A path picked with the dialog needs no fs scope.
+  6. Browser preview: a `Blob` with an `<a download>` link instead of steps 2–3.
+  Data the app keeps for itself (plugin-store, SQLite) stays in the app data dir as the template does.
+  The factory's `scripts/android-file-check.py` (run by `scripts/android-check.sh`) fails the build on these mistakes:
+  Android-only paths in string literals, download / document directory APIs in a file that writes files (unless that
+  file uses the save dialog), and a Rust command that passes a string parameter straight to `std::fs` / `File`.
+
 ## Part B — uni-app project (h5 / weixin)
 
 One codebase, two outputs: a static **H5 website** and a **WeChat mini-program** (`mp-weixin`).

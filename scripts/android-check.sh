@@ -30,6 +30,17 @@ src="$dir/src-tauri"
 # First the app's Android-only Rust code (#[cfg(target_os = "android")], JNI): scripts/android-rust-check.sh, which
 # returns at once for an app without any.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# File export / save code that fails on a phone (download folders, Android paths, std::fs on a picked file):
+# scripts/android-file-check.py (fast, standard library only; agent/CLAUDE.md "Android (Tauri)").
+if command -v python3 >/dev/null 2>&1; then
+  file_out=$(python3 "$here/android-file-check.py" "$dir" 2>&1); file_rc=$?
+  printf '%s\n' "$file_out"
+  [ $file_rc -eq 0 ] || exit 1
+else
+  echo "::warning::android-file-check: no python3, check skipped"
+fi
+
 rust_out=$(bash "$here/android-rust-check.sh" "$dir" 2>&1); rust_rc=$?
 printf '%s\n' "$rust_out"
 [ $rust_rc -eq 0 ] || exit 1

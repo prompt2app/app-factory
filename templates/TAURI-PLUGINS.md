@@ -41,3 +41,48 @@ permissions in a separate capability file that names the platforms, e.g. `src-ta
 ```
 
 (`"platforms": ["android", "iOS"]` for mobile.) In the front end, check `platform()` before calling them.
+
+## Export and restore on Android (save dialog + fs write)
+
+Checked against the sources of tauri 2.13, tauri-plugin-dialog 2.9.0 and tauri-plugin-fs 2.8.0 (not compiled in a
+project): on Android `save()` / `open()` return `content://` URIs, `plugin-fs` reads and writes those URIs through the
+ContentResolver (no fs scope needed), and `save()` resolves `null` when the user cancels. `downloadDir()` and
+`BaseDirectory.Download` on Android point at the app's own folder `Android/data/<id>/files/Download`, which does not
+exist until created: a write there fails with `No such file or directory (os error 2)`. Do not export to those.
+
+Capabilities (`src-tauri/capabilities/default.json`, in addition to `core:default`):
+`"dialog:default"`, `"fs:allow-write-text-file"`, `"fs:allow-write-file"`, `"fs:allow-read-text-file"`.
+Plugins: `cd src-tauri && cargo add tauri-plugin-dialog@2 tauri-plugin-fs@2`, `.plugin(tauri_plugin_dialog::init())`
+and `.plugin(tauri_plugin_fs::init())` in `run()`; `pnpm add @tauri-apps/plugin-dialog @tauri-apps/plugin-fs`.
+
+```ts
+import { save, open } from "@tauri-apps/plugin-dialog";
+import { writeTextFile, readTextFile } from "@tauri-apps/plugin-fs";
+import { isTauri } from "@tauri-apps/api/core";
+
+// Returns true when saved, false when the user cancelled.
+export async function exportText(fileName: string, text: string): Promise<boolean> {
+  if (!isTauri()) { // browser preview: download link
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    a.download = fileName;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    return true;
+  }
+  const target = await save({ defaultPath: fileName, filters: [{ name: "JSON", extensions: ["json"] }] });
+  if (!target) return false; // cancelled
+  await writeTextFile(target, text); // target is a content:// URI on Android: no path joining, no std::fs
+  return true;
+}
+
+// Returns the file text, or null when cancelled.
+export async function importText(): Promise<string | null> {
+  if (!isTauri()) return null; // browser preview: use <input type="file"> instead
+  const picked = await open({ multiple: false, filters: [{ name: "JSON", extensions: ["json"] }] });
+  if (!picked) return null;
+  return readTextFile(picked);
+}
+```
+
+In Rust, a command that only builds the content returns it (`Result<String, String>`); it does not write the file.
