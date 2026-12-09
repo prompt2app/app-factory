@@ -6,7 +6,8 @@ with dependencies installed and a git snapshot). The machine can only connect ou
 
   ready   POST /api/factory/sessions/<sid>/ready {"run_id"}           -> {"ok":true} | {"stop":true}
   next    POST /api/factory/sessions/<sid>/next  {"head":"<job id>"}  -> {"job":{...}} | {"wait":true} | {"stop":true,...}
-  alive   POST /api/factory/jobs/<id>/alive {}                         -> {"cancelled":bool}   (every 5 s during a round)
+  alive   POST /api/factory/jobs/<id>/alive {"inject","delivered"}     -> {"cancelled":bool,"supplements":[{id,text}]}
+          (every 5 s during a round; inject: the AI takes 补充 now; delivered: ids of 补充 the AI has read)
   files   POST /api/factory/jobs/<id>/files/<name>  (binary)           -> {"ok":true}
   end     POST /api/factory/sessions/<sid>/end {"reason"}             -> {"ok":true}
 
@@ -87,6 +88,11 @@ REPAIR_TIMEOUT = 20 * 60
 BUILD_TIMEOUT = 12 * 60
 INSTALL_TIMEOUT = 12 * 60
 ALIVE_EVERY = 5
+# 补充 (scripts in the Worker: src/jobs.js injectSupplement): text the user adds while the AI writes goes into the running
+# Claude Code (stream-json input) instead of stopping the round. SUPPLEMENT_INJECT=0 turns it off (plain -p prompt).
+INJECT = os.environ.get("SUPPLEMENT_INJECT", "1") != "0"
+SUPPLEMENT_NOTE = ("The user added this to the current change request while you were working. It belongs to the same "
+                   "request: do it together with the rest, and mention it in your summary.\n\n<supplement>\n{text}\n</supplement>")
 
 TASK = ("Read CLAUDE.md (especially the section 'Revising an existing app') and REQUEST.md. The current directory is "
         "an existing, working app: apply the change request with minimal, focused edits, keep every existing feature "
@@ -307,6 +313,14 @@ class Session:
         self.cancel = threading.Event()
         self.proc_lock = threading.Lock()
         self.proc = None
+        # 补充: whether the running AI takes input now, ids it has read (sent with the next alive), ones handed to this
+        # machine and not written yet, every id seen this round, and the texts written (a new conversation gets them).
+        self.alive_lock = threading.Lock()
+        self.injecting = False
+        self.acks = []
+        self.supp_queue = []
+        self.supp_seen = set()
+        self.round_supps = []
         # job id -> commit of every version this workspace holds (the head snapshot, then each accepted done round).
         self.shas = {}
         # Terminal callbacks (job id, body) the Worker has not answered yet; resent before each next.
@@ -404,6 +418,141 @@ class Session:
             raise Cancelled()
         return rc
 
+    def run_stream(self, cmd, prompt, timeout, out, env):
+        """Claude Code with stream-json input: the prompt is the first message, 补充 from alive follow while it runs.
+
+        Claude Code reads a message written while it works at its next step (same turn); one written after a turn ended
+        starts another turn in the same conversation. --replay-user-messages echoes each message once the AI has it
+        ({"type":"user","isReplay":true}): that is when a 补充 counts as delivered. The run ends when a result came after
+        the last echo, nothing written is still unread and the Worker has nothing more (its last look says inject:false,
+        so nothing new can arrive); stdin is then closed and Claude Code exits. Returns the exit code (124 on timeout).
+        """
+        if self.cancel.is_set():
+            raise Cancelled()
+        timeout = self.budget(timeout)
+        jid = os.environ.get("JOB_ID", "")
+        fh = open(out, "ab")
+        pos = fh.tell()
+        unread = {}  # text written -> ids waiting for their echo (None: the prompt)
+        proc = None
+
+        def write(sid, text):
+            line = json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": text}]}},
+                              ensure_ascii=False) + "\n"
+            try:
+                proc.stdin.write(line.encode("utf-8"))
+                proc.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                return False
+            unread.setdefault(text, []).append(sid)
+            return True
+
+        def write_supplements(items):
+            for sid, text in items:
+                msg = SUPPLEMENT_NOTE.format(text=text)
+                if write(sid, msg):
+                    self.round_supps.append(text)
+                    log(f"round {jid}: 补充 written to the AI")
+
+        try:
+            proc = subprocess.Popen(cmd, cwd=str(self.work), env=env, stdin=subprocess.PIPE, stdout=fh,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+            with self.proc_lock:
+                self.proc = proc
+            write(None, prompt)
+            self.alive(jid, True)
+            deadline = time.time() + timeout
+            done_turn, closed, rc, buf = False, False, None, b""
+            grew = time.time()  # last time the log grew
+            while True:
+                try:
+                    rc = proc.wait(timeout=1)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if self.cancel.is_set() or time.time() > deadline:
+                    self.kill(proc)
+                    rc = 124
+                    break
+                got = b""
+                try:
+                    with open(out, "rb") as f:
+                        f.seek(pos)
+                        got = f.read()
+                        pos = f.tell()
+                    if got:
+                        buf += got
+                        grew = time.time()
+                except OSError:
+                    pass
+                cut = buf.rfind(b"\n")
+                lines, buf = (buf[:cut + 1].splitlines(), buf[cut + 1:]) if cut >= 0 else ([], buf)
+                for raw in lines:
+                    if b'"result"' not in raw and b'isReplay' not in raw:
+                        continue
+                    try:
+                        ev = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(ev, dict):
+                        continue
+                    if ev.get("type") == "result":
+                        done_turn = True
+                        # A turn ended: the prompt was read even if its echo was missed.
+                        for t in [t for t, ids in unread.items() if ids == [None]]:
+                            del unread[t]
+                    elif ev.get("type") == "user" and ev.get("isReplay"):
+                        content = (ev.get("message") or {}).get("content")
+                        text = content if isinstance(content, str) else "".join(
+                            c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
+                        ids = unread.get(text)
+                        if ids:
+                            sid = ids.pop(0)
+                            if not ids:
+                                del unread[text]
+                            if sid:
+                                with self.alive_lock:
+                                    self.acks.append(sid)
+                                log(f"round {jid}: 补充 read by the AI")
+                        done_turn = False
+                if closed:
+                    continue
+                write_supplements(self.take_supplements())
+                if done_turn and unread and time.time() - grew > 90:
+                    # Written after the turn ended, but no new turn in 90 s: never read. Stop waiting for it.
+                    log(f"::warning::round {jid}: a 补充 was not read by the AI")
+                    unread.clear()
+                if done_turn and not unread:
+                    # The AI is done: one last look (inject:false from here on, so no 补充 can come after it).
+                    self.alive(jid, False, tries=3)
+                    more = self.take_supplements()
+                    if more:
+                        write_supplements(more)
+                        self.alive(jid, True)
+                        done_turn = False
+                    else:
+                        try:
+                            proc.stdin.close()
+                        except OSError:
+                            pass
+                        closed = True
+        finally:
+            with self.alive_lock:
+                self.injecting = False
+            with self.proc_lock:
+                self.proc = None
+            if proc and proc.stdin and not proc.stdin.closed:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            fh.close()
+        if self.injecting is False and self.acks:
+            self.alive(jid, False)  # the last reads reach the page now, not at the next poll
+        if self.cancel.is_set():
+            raise Cancelled()
+        return rc
+
     @staticmethod
     def kill(proc):
         if proc.poll() is not None:
@@ -419,11 +568,34 @@ class Session:
             except subprocess.TimeoutExpired:
                 continue
 
+    def alive(self, job_id, inject, tries=1):
+        """POST alive (one at a time: a late inject:true must never follow the last inject:false). Queues new 补充."""
+        with self.alive_lock:
+            if inject is not None:
+                self.injecting = inject
+            acks, self.acks = self.acks, []
+            status, data = post_json(self.api(f"/api/factory/jobs/{job_id}/alive"),
+                                     {"inject": self.injecting, "delivered": acks}, timeout=15, tries=tries)
+            if status != 200:
+                self.acks = acks + self.acks  # told next time
+                return status, data
+            if isinstance(data, dict):
+                for sup in data.get("supplements") or []:
+                    if isinstance(sup, dict) and isinstance(sup.get("id"), str) and isinstance(sup.get("text"), str) \
+                            and sup["id"] not in self.supp_seen and sup["text"].strip():
+                        self.supp_seen.add(sup["id"])
+                        self.supp_queue.append((sup["id"], sup["text"].strip()[:10000]))
+            return status, data
+
+    def take_supplements(self):
+        with self.alive_lock:
+            got, self.supp_queue = self.supp_queue, []
+        return got
+
     def watch_alive(self, job_id, stop):
         """Every 5 s: POST alive. On {"cancelled":true} kill the running process group at once."""
-        url = self.api(f"/api/factory/jobs/{job_id}/alive")
         while not stop.wait(ALIVE_EVERY):
-            status, data = post_json(url, {}, timeout=15, tries=1)
+            status, data = self.alive(job_id, None)
             if status == 200 and isinstance(data, dict) and data.get("cancelled"):
                 log(f"round {job_id}: cancelled by the user")
                 self.cancel.set()
@@ -515,6 +687,8 @@ class Session:
         shutil.rmtree(rdir, ignore_errors=True)
         rdir.mkdir(parents=True)
         self.cancel.clear()
+        with self.alive_lock:
+            self.injecting, self.acks, self.supp_queue, self.supp_seen, self.round_supps = False, [], [], set(), []
         stop = threading.Event()
         watcher = threading.Thread(target=self.watch_alive, args=(jid, stop), daemon=True)
         watcher.start()
@@ -625,6 +799,8 @@ class Session:
             prompt = ("Note: the AI service changed in the middle of this task, so this is a new conversation. Files may "
                       "already be partly edited by the previous attempt: look at git status / git diff and the files you "
                       "need before you go on.\n\n") + prompt
+            # 补充 the previous attempt got are part of the request: the new conversation must have them too.
+            prompt += "".join("\n\n" + SUPPLEMENT_NOTE.format(text=t) for t in self.round_supps)
 
     def read_request(self):
         try:
@@ -654,7 +830,11 @@ class Session:
             prompt = ("Note: this is a new conversation (the AI service changed). Read README.md, CHANGELOG.md and the "
                       "files you need before editing.\n\n") + prompt
         self.last_engine = engine
-        cmd = ["claude", "-p", prompt]
+        stream = INJECT and watch_activity
+        cmd = ["claude", "-p"] + ([] if stream else [prompt])
+        if stream:
+            # The prompt goes in as the first stdin message; 补充 follow while it runs (run_stream).
+            cmd += ["--input-format", "stream-json", "--replay-user-messages"]
         if self.claude_runs > 0:
             cmd.append("--continue")
         if model:
@@ -673,7 +853,10 @@ class Session:
             watcher = subprocess.Popen([sys.executable, str(SCRIPTS / "activity.py"), "watch", str(raw_log), str(stopfile), str(self.work)],
                                        env=child_env(), start_new_session=True)
         try:
-            rc = self.run(cmd, self.work, timeout, out=raw_log, env=env, append=True)
+            if stream:
+                rc = self.run_stream(cmd, prompt, timeout, raw_log, env)
+            else:
+                rc = self.run(cmd, self.work, timeout, out=raw_log, env=env, append=True)
             if rc != 0:
                 log(f"::warning::claude exited with {rc}; the build decides the outcome")
         except BaseException:
