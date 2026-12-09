@@ -194,7 +194,11 @@ def main():
             web = []
     if web:
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            # The Google Chrome already on the GitHub machine; Playwright's own Chromium when there is none.
+            try:
+                browser = p.chromium.launch(channel="chrome")
+            except Exception:
+                browser = p.chromium.launch()
             ctx = browser.new_context(viewport={"width": W, "height": H}, locale="zh-CN", device_scale_factor=1,
                                       user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                                                  "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
