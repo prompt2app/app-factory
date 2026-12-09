@@ -51,8 +51,18 @@ else:
         if n > 40:
             bad(f"PPT 有 {n} 页，最多 40 页")
         w, h = prs.slide_width, prs.slide_height
-        if not w or not h or abs(w / h - 16 / 9) > 0.02:
-            bad("PPT 不是 16:9（宽 13.333 英寸、高 7.5 英寸）")
+        # Made on the user's template (agent/PPT.md「用户给了 PPT 模板」): its own page shape, e.g. 4:3.
+        want, shape = 16 / 9, "16:9（宽 13.333 英寸、高 7.5 英寸）"
+        tpl = os.path.join(os.path.dirname(deck), "assets", "template.pptx")
+        if os.path.isfile(tpl):
+            try:
+                t = Presentation(tpl)
+                if t.slide_width and t.slide_height:
+                    want, shape = t.slide_width / t.slide_height, "和模板 assets/template.pptx 一样的比例"
+            except Exception:
+                pass
+        if not w or not h or abs(w / h - want) > 0.02:
+            bad("PPT 不是 " + shape)
         tol = Emu(int(0.15 * 914400))
         for i, s in enumerate(prs.slides, 1):
             if not len(s.shapes):

@@ -831,10 +831,39 @@ jobs:
               case "$f" in
                 *.docx) pandoc -f docx -t gfm --wrap=none "$f" -o "${f%.docx}.md" 2>/dev/null || true ;;
                 *.pdf) pdftotext -layout "$f" "${f%.pdf}.txt" 2>/dev/null || true ;;
-                *.pptx) python3 -c "import sys;from pptx import Presentation;p=Presentation(sys.argv[1]);print('\n\n'.join('## 第%d页\n'%(i+1)+'\n'.join(s.text_frame.text for s in sl.shapes if s.has_text_frame) for i,sl in enumerate(p.slides)))" "$f" > "${f%.pptx}.md" 2>/dev/null || true ;;
+                *.pptx) python3 -c "import sys;from pptx import Presentation;p=Presentation(sys.argv[1]);print('\n\n'.join('## 第%d页\n'%(i+1)+'\n'.join(s.text_frame.text for s in sl.shapes if s.has_text_frame) for i,sl in enumerate(p.slides)))" "$f" > "${f%.pptx}.md" 2>/dev/null || true
+                  # A PPT the user gave is often the template to follow: the AI looks at its pages as pictures too.
+                  if bash scripts/ppt-render.sh "$f" "${f%.pptx}-pages" png 1280 12 >/dev/null 2>&1; then
+                    rm -f "${f%.pptx}-pages/deck.pdf"
+                    pages="${f%.pptx}-pages"
+                    printf -- '- %s 的前几页图片在 %s/（看它的样子；是模板或风格参考时见 CLAUDE.md「用户给了 PPT 模板」）\n' "${f#work/}" "${pages#work/}" >> work/REQUEST.md
+                  fi ;;
               esac
             done
           fi
+
+      # 用户给的网址 (their product site, an online PDF): the text of its main pages and real screenshots in work/web/
+      # (scripts/web-capture.py), so the deck describes the product with its real content and shows its real screens.
+      # A change request uses the earlier request's addresses when it asks about the site / screenshots without one.
+      # Never fails the job: without it the AI works from the request as before.
+      - name: Read the web pages the user gave
+        continue-on-error: true
+        env:
+          REQUEST_B64: ${{ inputs.request_b64 }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          printf '%s' "$REQUEST_B64" | base64 -d > "$RUNNER_TEMP/now.txt"
+          urls=$(python3 scripts/web-capture.py --urls "$RUNNER_TEMP/now.txt" work/REQUEST.md "$MODE")
+          [ -n "$urls" ] || { echo "no web addresses in the request"; exit 0; }
+          echo "$urls"
+          timeout 300 python3 -m pip install --quiet --break-system-packages playwright || { echo "::warning::playwright did not install"; exit 0; }
+          timeout 420 python3 -m playwright install --with-deps chromium >/dev/null 2>&1 || { echo "::warning::chromium did not install"; exit 0; }
+          mapfile -t list <<< "$urls"
+          timeout 480 python3 scripts/web-capture.py work/web "${list[@]}" --max-pages 10 || echo "::warning::web-capture stopped"
+          if [ -f work/web/index.md ]; then
+            printf '\n\n用户给的网址已经替你打开读过：每个页面的文字和真实截图在 web/，先读 web/index.md（用法见 CLAUDE.md「用户给了网址」）。\n' >> work/REQUEST.md
+          fi
+          du -sh work/web 2>/dev/null || true; date +%T
 
       - name: Resolve model
         id: model
@@ -972,7 +1001,7 @@ jobs:
           cp work/deck.pptx bin-ppt/deck.pptx
           # Uploads the agent did not copy into assets/ stay private; the agent's rules and scratch renders go too.
           rm -f work/ref-* work/CLAUDE.md
-          rm -rf work/requirements work/_render work/__pycache__
+          rm -rf work/requirements work/_render work/__pycache__ work/web  # web/: the pages read for this round only
           [ -f work/REQUEST.orig.md ] && mv work/REQUEST.orig.md work/REQUEST.md
           mv work "$SLUG"
           zip -qr source.zip "$SLUG" -x '*/.DS_Store' '*/__pycache__/*'
