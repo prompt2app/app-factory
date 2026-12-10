@@ -92,7 +92,7 @@ together; build yours the same way.
 - **An app's screens are rich, not a lone card on an empty page.** Home: the hero card, a row of `t-kpis`, a
   small chart (`theme-charts.js`), the category grid, the latest items — like `demo/app-home.html`. Any app that
   records numbers has a statistics screen like `demo/app-stats.html` (kpis, a donut of shares, a trend, a top
-  list). Chart colors pick the same `c1..c5` as the categories they show.
+  list). Chart colors pick the same `c1..c5` as the categories they show. A time axis ends at today (no flat zeros for days still to come).
 - **First launch shows sample data** when the app's screens would otherwise be empty (records, habits, tasks,
   notes…): seed 2–4 weeks of realistic sample records marked as samples, and show `t-demo-note` ("这是示例数据…"
   + a 清空 button) on the home screen. Clearing, or the user's first own record, removes only the samples and

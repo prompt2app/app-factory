@@ -172,6 +172,7 @@ textarea.t-input,.t-input.area{height:auto;min-height:100px;padding:12px 16px;li
 .t-chart-tip em{margin-left:auto;padding-left:12px;font-style:normal;font-weight:600}
 .t-ch-donut{display:flex;align-items:center;gap:18px;height:100%}
 .t-ch-donut svg{flex:none}
+.t-chart:has(> .t-ch-donut){height:auto!important}  /* 环形图高度跟着图例走，分类多时不溢出 */
 .t-ch-list{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
 .t-ch-li{display:flex;align-items:center;gap:8px;font-size:13px}
 .t-ch-li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
