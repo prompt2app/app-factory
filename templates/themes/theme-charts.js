@@ -6,7 +6,12 @@
      tCharts.gauge(el, {value:86, max:100, unit:"%", label:"今日完成率"})                         半圆仪表盘
      tCharts.spark(el, [3,5,4,8,6], {color:"c2"})                                                 统计卡里的小趋势线
    数据变了再调用一次就会重画；容器变宽变窄自动重画。可选 fmt:function(v){...} 自定义数字格式。
-   只能用在有网页 DOM 的地方（Tauri、uni-app H5）；小程序页面用 t-rank 排行条和 t-progress。 */
+   只能用在有网页 DOM 的地方（Tauri、uni-app H5）；小程序页面用 t-rank 排行条和 t-progress。
+
+   主题切换（配合 biz-all.css）：
+     tTheme.init("biz-dark")       启动时调用一次：用这个用户上次选的主题，没选过就用参数里的默认主题
+     tTheme.picker(el)             在 el（顶栏右边的一个空 span）里画「主题」按钮和下拉菜单
+     tTheme.set("biz-classic")     直接换；换完图表自动按新颜色重画 */
 (function (root) {
   "use strict";
   var NS = "http://www.w3.org/2000/svg", uid = 0;
@@ -27,11 +32,14 @@
   }
   function val(o, x) { return (o.fmt ? o.fmt(+x || 0) : short(+x || 0)) + (o.unit || ""); }
 
+  var mounted = [];
   function mount(el, opts, draw) {
     if (el.__tc && el.__tc.ro) el.__tc.ro.disconnect();
     var st = el.__tc = {};
     el.classList.add("t-chart");
     function render() { el.innerHTML = ""; draw(el, opts, el.clientWidth || 320, el.clientHeight || 240); }
+    st.render = render;
+    if (mounted.indexOf(el) < 0) mounted.push(el);
     render();
     if (root.ResizeObserver) {
       var last = el.clientWidth;
@@ -196,5 +204,51 @@
     });
   }
 
-  root.tCharts = { line: line, bar: bar, donut: donut, gauge: gauge, spark: spark };
+  function redrawAll() {
+    mounted = mounted.filter(function (el) { return el.isConnected; });
+    mounted.forEach(function (el) { if (el.__tc && el.__tc.render) el.__tc.render(); });
+  }
+
+  // ---------- 主题切换 ----------
+  var THEMES = [
+    { id: "biz-dark", zh: "暗色科技", en: "Dark tech", sw: "linear-gradient(135deg,#070b17 50%,#22d3ee 50%)" },
+    { id: "biz-classic", zh: "经典后台", en: "Classic admin", sw: "linear-gradient(135deg,#0f1f3d 50%,#1677ff 50%)" },
+    { id: "biz-modern", zh: "简洁现代", en: "Clean modern", sw: "linear-gradient(135deg,#fafafa 50%,#18181b 50%)" },
+    { id: "biz-fresh", zh: "清新企业", en: "Fresh business", sw: "linear-gradient(135deg,#ffffff 50%,#3370ff 50%)" }
+  ];
+  var KEY = "p2a-theme", pickers = [];
+  function cur() { return document.documentElement.getAttribute("data-theme"); }
+  function set(id, quiet) {
+    document.documentElement.setAttribute("data-theme", id);
+    try { if (!quiet) localStorage.setItem(KEY, id); } catch (e) {}
+    pickers.forEach(function (f) { f(); });
+    if (root.requestAnimationFrame) requestAnimationFrame(redrawAll); else redrawAll();
+    try { root.dispatchEvent(new CustomEvent("t-theme", { detail: id })); } catch (e) {}
+  }
+  function init(def) {
+    var saved = null;
+    try { saved = localStorage.getItem(KEY); } catch (e) {}
+    var ok = THEMES.some(function (t) { return t.id === saved; });
+    set(ok ? saved : (def || cur() || "biz-dark"), true);
+  }
+  function picker(el) {
+    el.classList.add("t-theme-pick");
+    el.innerHTML = '<button type="button" class="t-theme-btn" aria-haspopup="true" aria-expanded="false" title="' + (ZH ? "切换主题" : "Theme") + '">' +
+      '<svg class="t-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.7-1.6 1.6-1.6H16a5 5 0 0 0 5-5c0-4.1-4-7.4-9-7.4z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="7.5" r="1"/></svg>' +
+      "<span>" + (ZH ? "主题" : "Theme") + "</span></button>" +
+      '<div class="t-theme-menu" role="menu" hidden>' + THEMES.map(function (t) {
+        return '<button type="button" role="menuitemradio" data-id="' + t.id + '"><i style="background:' + t.sw + '"></i>' + (ZH ? t.zh : t.en) + "</button>";
+      }).join("") + "</div>";
+    var btn = el.querySelector(".t-theme-btn"), menu = el.querySelector(".t-theme-menu");
+    function sync() { [].forEach.call(menu.children, function (b) { var on = b.getAttribute("data-id") === cur(); b.classList.toggle("on", on); b.setAttribute("aria-checked", on); }); }
+    function open(v) { menu.hidden = !v; btn.setAttribute("aria-expanded", v); }
+    btn.addEventListener("click", function (e) { e.stopPropagation(); open(menu.hidden); });
+    menu.addEventListener("click", function (e) { var b = e.target.closest("[data-id]"); if (b) { set(b.getAttribute("data-id")); open(false); } });
+    document.addEventListener("click", function (e) { if (!el.contains(e.target)) open(false); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") open(false); });
+    pickers.push(sync); sync();
+  }
+
+  root.tCharts = { line: line, bar: bar, donut: donut, gauge: gauge, spark: spark, redraw: redrawAll };
+  root.tTheme = { init: init, set: set, picker: picker, list: THEMES, current: cur };
 })(typeof window !== "undefined" ? window : this);

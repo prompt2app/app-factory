@@ -70,6 +70,12 @@ together; build yours the same way.
   `../templates/themes/theme-charts.js` (copy it next to `theme.css`, no chart library, no CDN; call it after the
   data loads and again when it changes); compute every number from the app's own data, never hard-code them.
   Charts need DOM: in uni-app guard them with `// #ifdef H5` and use `t-rank` / `t-progress` elsewhere.
+- **A business system lets its users switch theme.** Instead of one kit file it uses `biz-all.css` (all four
+  `biz-*` kits, switched by `<html data-theme="…">`) with `theme-charts.js`: call `tTheme.init("<the chosen kit>")`
+  once at start-up (before the first page renders) and put `tTheme.picker(el)` on an empty `<span>` in the top bar's
+  right side, as in `demo/biz-dash.html`. The kit picked by the rules above is the default; each user's choice is
+  remembered on their device and the charts redraw in the new colors by themselves. Your own CSS must use the
+  kit variables only, so it follows every theme.
 - A business system's login page uses the kit's `t-login` layout (`demo/biz-login.html`): brand side with the
   system's name, a one-line pitch and 2–3 selling points, the form on the other side, the demo accounts under it.
 - Invoke the **`frontend-design` skill** for what the kit leaves open: copy, icons, illustrations, page

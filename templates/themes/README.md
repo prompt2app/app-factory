@@ -86,6 +86,12 @@
 
 图标：SVG（加 `t-ic`）、AI 生成的小图，或者 emoji（放在 `t-entry-icon` / `t-item-icon` / `t-tab-icon` 里会自动放大）。
 
+## 业务系统可切换主题 biz-all.css
+
+`biz-all.css` 把 4 套 `biz-*` 主题合在一个文件里，用 `<html data-theme="biz-dark">` 这样的属性切换。业务系统引入它（代替单个主题文件），
+配合 `theme-charts.js` 里的 `tTheme`：启动时 `tTheme.init("默认主题")`，顶栏右边放一个空 `<span>` 调 `tTheme.picker(el)`，
+就有「主题」按钮和下拉菜单；用户的选择记在本机，图表会自动按新颜色重画。见 `demo/biz-dash.html`。
+
 ## 图表 theme-charts.js
 
 业务系统的仪表盘图表用 `theme-charts.js` 画（不依赖任何图表库，颜色自动取当前主题变量）：复制到项目里主题文件旁边，

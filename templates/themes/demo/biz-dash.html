@@ -4,9 +4,10 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>业务系统首页仪表盘示例（顶部菜单）</title>
 <!-- 模块不多（7 个以内）的系统用顶部菜单 t-layout.top；首页是仪表盘：统计卡（带小趋势线）+ 图表 + 最近记录。图表用 ../theme-charts.js -->
-<link rel="stylesheet" id="theme" href="../biz-dark.css">
-<script>var t=new URLSearchParams(location.search).get("t");if(t)document.getElementById("theme").href="../biz-"+t+".css";</script>
+<!-- 可切换主题：引入 biz-all.css，启动时 tTheme.init(默认主题)，顶栏放 tTheme.picker -->
+<link rel="stylesheet" href="../biz-all.css">
 <script src="../theme-charts.js"></script>
+<script>var t=new URLSearchParams(location.search).get("t");tTheme.init("biz-dark");if(t)tTheme.set("biz-"+t,true);</script>
 <style>body{margin:0}</style>
 </head>
 <body class="t-root">
@@ -22,7 +23,7 @@
       <a class="t-topnav-item"><svg class="t-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>统计报表</a>
       <a class="t-topnav-item"><svg class="t-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>系统设置</a>
     </nav>
-    <div class="t-top-right"><span class="t-avatar">周</span><span>周工 · 运维主管</span></div>
+    <div class="t-top-right"><span id="theme-pick"></span><span class="t-avatar">周</span><span>周工 · 运维主管</span></div>
   </header>
   <main class="t-content">
     <div class="t-page-head">
@@ -68,6 +69,7 @@ tCharts.line(document.getElementById("trend"),{labels:days,series:[{name:"巡检
 tCharts.gauge(document.getElementById("gauge"),{value:87.7,unit:"%",label:"今日完成率"});
 tCharts.donut(document.getElementById("donut"),{data:[{name:"运行中",value:312},{name:"待机",value:41},{name:"维修中",value:21},{name:"停用",value:12}],unit:"台",center:"386",centerLabel:"设备总数"});
 tCharts.bar(document.getElementById("bars"),{labels:["注塑一","注塑二","装配","动力","仓储"],series:[{name:"工单",data:[18,12,9,24,6]}],unit:"单"});
+tTheme.picker(document.getElementById("theme-pick"));
 document.querySelectorAll("[data-spark]").forEach(function(el){tCharts.spark(el,el.dataset.spark.split(",").map(Number),{color:el.dataset.c});});
 </script>
 </body>
