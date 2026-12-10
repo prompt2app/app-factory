@@ -1,5 +1,6 @@
 /* iOS 简约 ios：系统灰底、超大标题、白色分组圆角列表、系统彩色图标方块、毛玻璃底栏，干净克制。适合工具、效率、笔记、设置类 App。 */
 :root{
+  --ch1:#ff9500;--ch2:#007aff;--ch3:#ff2d55;--ch4:#af52de;--ch5:#34c759;
   --font:-apple-system,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;--side:16px;
   --bg:#f2f2f7;--text:#000;--title:#000;--muted:#8e8e93;--label:#3c3c43;--placeholder:#c7c7cc;--link:#007aff;--ok:#34c759;--err:#ff3b30;--warn:#ff9500;
   --ok-bg:rgba(52,199,89,.14);--err-bg:rgba(255,59,48,.12);--warn-bg:rgba(255,149,0,.14);--chip-soft:rgba(0,122,255,.1);--track:#e5e5ea;

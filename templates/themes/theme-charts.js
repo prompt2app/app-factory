@@ -17,8 +17,8 @@
   var NS = "http://www.w3.org/2000/svg", uid = 0;
   var ZH = /^zh/i.test((document.documentElement.lang || navigator.language || ""));
   function v(el, name, fb) { var s = getComputedStyle(el).getPropertyValue(name).trim(); return s || fb; }
-  function palette(el) { return [v(el, "--c1", "#3b82f6"), v(el, "--c2", "#10b981"), v(el, "--c3", "#8b5cf6"), v(el, "--c4", "#f59e0b"), v(el, "--primary", "#06b6d4")]; }
-  function color(el, c, i, pal) { if (c && /^c\d$/.test(c)) return v(el, "--" + c, pal[0]); return c || pal[i % pal.length]; }
+  function palette(el) { return [v(el, "--ch1", v(el, "--c1", "#3b82f6")), v(el, "--ch2", v(el, "--c2", "#10b981")), v(el, "--ch3", v(el, "--c3", "#8b5cf6")), v(el, "--ch4", v(el, "--c4", "#f59e0b")), v(el, "--primary", v(el, "--link", "#06b6d4"))]; }
+  function color(el, c, i, pal) { if (c && /^c\d$/.test(c)) return v(el, "--ch" + c.slice(1), v(el, "--" + c, pal[0])); return c || pal[i % pal.length]; }  // "c2" = 主题第 2 个颜色（有 --ch2 用它）
   function S(tag, attrs, parent) { var n = document.createElementNS(NS, tag); for (var k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; }
   function H(tag, cls, parent) { var n = document.createElement(tag); if (cls) n.className = cls; if (parent) parent.appendChild(n); return n; }
   function r(x) { return Math.round(x * 10) / 10; }
@@ -195,7 +195,7 @@
   function spark(el, data, o) {
     o = o || {};
     mount(el, data, function (el, data, w, h) {
-      var col = color(el, o.color || v(el, "--primary", "#3b82f6"), 0, palette(el)), min = Math.min.apply(null, data), max = Math.max.apply(null, data), span = max - min || 1, n = data.length;
+      var col = color(el, o.color || v(el, "--primary", v(el, "--link", "#3b82f6")), 0, palette(el)), min = Math.min.apply(null, data), max = Math.max.apply(null, data), span = max - min || 1, n = data.length;
       var svg = S("svg", { width: w, height: h, viewBox: "0 0 " + w + " " + h }, el), defs = S("defs", {}, svg);
       var pts = data.map(function (d, k) { return [r(n < 2 ? w / 2 : 2 + (w - 4) * k / (n - 1)), r(3 + (h - 6) * (1 - (d - min) / span))]; });
       var d = smooth(pts);

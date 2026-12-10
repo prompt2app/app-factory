@@ -82,10 +82,21 @@ together; build yours the same way.
   layout and the one memorable detail. Where the skill disagrees with the kit's look, the kit wins.
 - Reference images (`ref-*`) and requirement documents that show a look win over the kit: match them
   (still use the kit's components where they fit, restyled through its variables).
-- Icons: of one style. Apps: colorful — multicolor SVG, small `$GEN_IMAGE` illustrations, or emoji for
-  categories in casual / kids / lifestyle apps (they render in color on phones); no grey outline icons alone.
-  Business systems: inline line SVG icons (one stroke width, `currentColor`) in the side menu, buttons and
-  stat cards, as in `demo/biz.html`; no emoji there.
+- **Icons: the kit's line icons, never emoji.** `../templates/themes/icons.js` (`tIcon("home")` gives the SVG;
+  names listed at the top of the file; single files in `icons/` for a mini-program `<image>`, recolor the stroke
+  there) for the tab bar, nav, buttons, list and category icons, menus and stat cards — one style everywhere,
+  colored by the theme. Apps get their color from the tinted tiles (`t-entry-icon` / `t-item-icon` /
+  `t-kpi-icon` with `.c1..c5`), as in `demo/app-home.html`. Emoji only as content the user picks (a mood, a
+  sticker), never as interface icons. Need an icon the set lacks: draw it in the same style (24×24, stroke 1.8,
+  `currentColor`). A `$GEN_IMAGE` illustration is fine for an empty state or a hero.
+- **An app's screens are rich, not a lone card on an empty page.** Home: the hero card, a row of `t-kpis`, a
+  small chart (`theme-charts.js`), the category grid, the latest items — like `demo/app-home.html`. Any app that
+  records numbers has a statistics screen like `demo/app-stats.html` (kpis, a donut of shares, a trend, a top
+  list). Chart colors pick the same `c1..c5` as the categories they show.
+- **First launch shows sample data** when the app's screens would otherwise be empty (records, habits, tasks,
+  notes…): seed 2–4 weeks of realistic sample records marked as samples, and show `t-demo-note` ("这是示例数据…"
+  + a 清空 button) on the home screen. Clearing, or the user's first own record, removes only the samples and
+  hides the note. So the first look — and the website preview — already shows what the app can do.
 - The platform rules still apply (Part A / Part B): no web fonts or assets from a CDN (the kits use system
   font stacks), only CSS that works in a mini-program for uni-app pages, light and dark mode for Tauri (the
   light `app-*` kits switch by themselves; `biz-dark` and `app-premium` are dark only, which is fine).

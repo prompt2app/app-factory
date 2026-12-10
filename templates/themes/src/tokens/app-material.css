@@ -1,6 +1,7 @@
 /* Material 3 material：安卓原生风。按种子色生成的色调层次（默认青绿）、28px 大圆角的容器色卡片、右下角扩展悬浮按钮、带药丸指示器的导航栏。
    适合安卓用户为主的工具、健康、出行类 App。换种子色：改 --m-primary 等 --m-* 变量。 */
 :root{
+  --ch1:#e0702c;--ch2:#3a72b8;--ch3:#b8336a;--ch4:#6750a4;--ch5:#00897b;
   --m-primary:#006a66;--m-on-primary:#fff;--m-primary-container:#9ef2eb;--m-on-primary-container:#00201e;--m-secondary-container:#cce8e5;--m-on-secondary-container:#051f1e;
   --m-surface:#f4fbf9;--m-surface-container:#e9efed;--m-surface-container-high:#e3eae8;--m-on-surface:#161d1c;--m-on-surface-variant:#3f4948;--m-outline:#6f7978;
   --font:"Roboto","Noto Sans SC","PingFang SC",system-ui,sans-serif;--side:16px;

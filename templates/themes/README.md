@@ -3,7 +3,7 @@
 每个主题是一份写好的样式文件：颜色、字号、圆角、阴影和常用组件（按钮、输入框、卡片、表格、标签、侧边菜单、
 底部导航……）都在里面。项目引入一个主题文件，页面用它的 `t-` 组件类来拼，同一个主题每次生成都长一个样子。
 
-示例页面（照着拼）：`demo/biz.html`（业务系统，左侧菜单）、`demo/biz-dash.html`（业务系统首页仪表盘，顶部菜单）、`demo/biz-login.html`（业务系统登录页）、`demo/app.html`（App）。在浏览器打开时加 `?t=<主题>` 可以换主题看。
+示例页面（照着拼）：`demo/biz.html`（业务系统，左侧菜单）、`demo/biz-dash.html`（业务系统首页仪表盘，顶部菜单，可切换主题）、`demo/biz-login.html`（业务系统登录页）、`demo/app-home.html` 和 `demo/app-stats.html`（App 首页和统计页）、`demo/app.html`（App 其他组件）。在浏览器打开时加 `?t=<主题>` 可以换主题看。
 
 ## 有哪些主题
 
@@ -84,7 +84,14 @@
 - 底部导航：`t-tabbar` > `t-tab.on`（`t-tab-icon` + 文字），中间大按钮用 `t-tab.add`；Material 3 用 `t-fab` 代替
 - 电脑窗口（≥900px）里底部导航自动变成左侧导航栏，内容加宽，不用另写。
 
-图标：SVG（加 `t-ic`）、AI 生成的小图，或者 emoji（放在 `t-entry-icon` / `t-item-icon` / `t-tab-icon` 里会自动放大）。
+- 小统计卡：`t-kpis`（3 列，`.cols-2`）> `t-kpi.c1..c5` > `t-kpi-icon` `t-kpi-label` `t-kpi-value`（`t-kpi-unit`）
+- 卡片标题：`t-card-head` > `t-card-title` `t-card-meta`；主卡底部小趋势线 `t-hero-spark`（`tCharts.spark(el, 数据, {color:"#fff"})`）
+- 示例数据提示：`t-demo-note` > 图标 + `<span>` 文字 + `<button>清空</button>`
+- 打卡热力格：`t-heat`（7 列）> `i.l0..l4`
+- 图表：`<div class="t-chart">` + `theme-charts.js`（和业务系统同一套），颜色用 `color:"c1"` 对应分类颜色
+
+图标：一律用 `icons.js` 的线条图标（`tIcon("名字")`，名字列在文件开头），放进 `t-entry-icon` / `t-item-icon` / `t-kpi-icon` /
+`t-tab-icon` 会自动定好大小和颜色；小程序用 `icons/<名字>.svg`。不要用 emoji 当图标。
 
 ## 业务系统可切换主题 biz-all.css
 

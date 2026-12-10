@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>App 首页示例</title>
+<!-- 图标一律用 ../icons.js 的线条图标（tIcon("名字")），不用 emoji；首页要丰富：主卡 + 小统计卡 + 图表 + 分类 + 列表。第一次打开放示例数据并显示 t-demo-note -->
+<link rel="stylesheet" id="theme" href="../app-bright.css">
+<script>var t=new URLSearchParams(location.search).get("t");if(t)document.getElementById("theme").href="../app-"+t+".css";</script>
+<script src="../icons.js"></script><script src="../theme-charts.js"></script>
+<style>body{margin:0}</style>
+</head>
+<body class="t-root">
+<div class="t-app">
+  <header class="t-header">
+    <div><p class="t-header-sub">12月10日 星期四</p><h1 class="t-header-title">小账本</h1></div>
+    <span class="t-avatar">林</span>
+  </header>
+  <div class="t-demo-note"><i data-ic="sparkle"></i><span>这是示例数据，记一笔就能换成你自己的</span><button>清空</button></div>
+  <section class="t-hero">
+    <div class="t-hero-body">
+      <p class="t-hero-label">12 月支出</p>
+      <p class="t-hero-value">¥3,286.50</p>
+      <div class="t-chips"><span class="t-chip">收入 ¥12,500</span><span class="t-chip">结余 ¥9,213</span></div>
+    </div>
+    <div class="t-ring" style="--p:66"><div class="t-ring-inner"><span class="t-ring-value">66%</span><span class="t-ring-label">预算已用</span></div></div>
+    <div class="t-hero-spark" id="hero-spark"></div>
+  </section>
+  <section class="t-kpis">
+    <div class="t-kpi c1"><span class="t-kpi-icon" data-ic="wallet"></span><span class="t-kpi-label">预算剩余</span><span class="t-kpi-value">¥1,713</span></div>
+    <div class="t-kpi c2"><span class="t-kpi-icon" data-ic="calendar"></span><span class="t-kpi-label">日均可花</span><span class="t-kpi-value">¥80<span class="t-kpi-unit">/天</span></span></div>
+    <div class="t-kpi c5"><span class="t-kpi-icon" data-ic="trend-down"></span><span class="t-kpi-label">比上月</span><span class="t-kpi-value">−12%</span></div>
+  </section>
+  <div class="t-section"><h2 class="t-section-title">近 7 天支出</h2><a class="t-section-more">统计</a></div>
+  <div class="t-card"><div class="t-chart" id="week" style="height:170px"></div></div>
+  <div class="t-section"><h2 class="t-section-title">分类</h2><a class="t-section-more">全部</a></div>
+  <section class="t-grid" style="margin-top:0">
+    <a class="t-entry c1"><span class="t-entry-icon" data-ic="food"></span><span class="t-entry-title">餐饮</span><span class="t-entry-sub">¥1,206</span></a>
+    <a class="t-entry c2"><span class="t-entry-icon" data-ic="bus"></span><span class="t-entry-title">交通</span><span class="t-entry-sub">¥386</span></a>
+    <a class="t-entry c3"><span class="t-entry-icon" data-ic="bag"></span><span class="t-entry-title">购物</span><span class="t-entry-sub">¥1,094</span></a>
+    <a class="t-entry c4"><span class="t-entry-icon" data-ic="game"></span><span class="t-entry-title">娱乐</span><span class="t-entry-sub">¥600</span></a>
+  </section>
+  <div class="t-section"><h2 class="t-section-title">最近记录</h2><a class="t-section-more">明细</a></div>
+  <div class="t-list">
+    <div class="t-item"><span class="t-item-icon c1" data-ic="food"></span><div class="t-item-body"><span class="t-item-title">午饭 · 沙县小吃</span><span class="t-item-sub">今天 12:20 · 微信支付</span></div><span class="t-item-value">−¥18.00</span></div>
+    <div class="t-item"><span class="t-item-icon c2" data-ic="bus"></span><div class="t-item-body"><span class="t-item-title">地铁通勤</span><span class="t-item-sub">今天 08:45 · 交通卡</span></div><span class="t-item-value">−¥5.00</span></div>
+    <div class="t-item"><span class="t-item-icon c5" data-ic="coin"></span><div class="t-item-body"><span class="t-item-title">工资</span><span class="t-item-sub">12月9日 · 招商银行</span></div><span class="t-item-value in">+¥12,500.00</span></div>
+    <div class="t-item"><span class="t-item-icon c3" data-ic="cart"></span><div class="t-item-body"><span class="t-item-title">超市采购</span><span class="t-item-sub">12月8日 · 支付宝</span></div><span class="t-item-value">−¥236.80</span></div>
+  </div>
+  <nav class="t-tabbar">
+    <a class="t-tab on"><span class="t-tab-icon" data-ic="home"></span><span>首页</span></a>
+    <a class="t-tab" href="app-stats.html"><span class="t-tab-icon" data-ic="pie"></span><span>统计</span></a>
+    <a class="t-tab add"><span class="t-tab-icon" data-ic="plus"></span><span>记一笔</span></a>
+    <a class="t-tab"><span class="t-tab-icon" data-ic="receipt"></span><span>明细</span></a>
+    <a class="t-tab"><span class="t-tab-icon" data-ic="user"></span><span>我的</span></a>
+  </nav>
+</div>
+<script>
+document.querySelectorAll("[data-ic]").forEach(function(el){el.innerHTML=tIcon(el.dataset.ic);});
+tCharts.bar(document.getElementById("week"),{labels:["周四","周五","周六","周日","周一","周二","今天"],series:[{name:"支出",data:[86,132,268,195,64,118,74],color:"c1"}],unit:"元"});
+tCharts.spark(document.getElementById("hero-spark"),[40,62,58,90,75,120,98,140,126,160],{color:"#fff"});
+</script>
+</body>
+</html>

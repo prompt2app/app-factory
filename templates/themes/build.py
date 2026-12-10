@@ -45,6 +45,31 @@ def build_all(group, ids):
     (HERE / f"{group}-all.css").write_text(web, encoding="utf-8")
     print(f"{group}-all.css")
 
+SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+
+def build_icons():
+    """src/icons.txt -> icons.js (tIcon(name) gives the SVG markup) + icons/<name>.svg (for <image> in mini-programs)."""
+    icons = {}
+    for line in (SRC / "icons.txt").read_text(encoding="utf-8").splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, _, inner = line.partition("|")
+            icons[name.strip()] = inner.strip()
+    out = HERE / "icons"
+    out.mkdir(exist_ok=True)
+    for name, inner in icons.items():
+        (out / f"{name}.svg").write_text(SVG_OPEN + inner + "</svg>\n", encoding="utf-8")
+    import json
+    js = ("/* Prompt2App 线条图标（由 build.py 从 src/icons.txt 生成）。tIcon(\"home\") 返回 <svg class=\"t-ic\">…</svg>，颜色跟随文字颜色。\n"
+          "   名字一览：" + " ".join(icons) + " */\n"
+          "(function (root) {\n  var I = " + json.dumps(icons, ensure_ascii=False, separators=(",", ":")) + ";\n"
+          "  var OPEN = " + json.dumps(SVG_OPEN.replace("<svg ", '<svg class="t-ic" ')) + ";\n"
+          "  root.tIcons = I;\n"
+          "  root.tIcon = function (name) { return I[name] ? OPEN + I[name] + \"</svg>\" : \"\"; };\n"
+          "  if (typeof module === \"object\" && module.exports) module.exports = { tIcon: root.tIcon, tIcons: I };\n"
+          "})(typeof window !== \"undefined\" ? window : this);\n")
+    (HERE / "icons.js").write_text(js, encoding="utf-8")
+    print(f"icons.js  icons/*.svg ({len(icons)})")
+
 def main():
     for tok in sorted((SRC / "tokens").glob("*.css")):
         tid = tok.stem
@@ -62,6 +87,7 @@ def main():
         uni = re.sub(r":root\b", "page", web)
         (HERE / f"{tid}.uni.css").write_text(uni, encoding="utf-8")
         print(f"{tid}.css  {tid}.uni.css")
+    build_icons()
     build_all("biz", ["biz-dark", "biz-classic", "biz-modern", "biz-fresh"])
 
 main()

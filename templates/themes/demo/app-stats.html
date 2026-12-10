@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>App 统计页示例</title>
+<link rel="stylesheet" id="theme" href="../app-bright.css">
+<script>var t=new URLSearchParams(location.search).get("t");if(t)document.getElementById("theme").href="../app-"+t+".css";</script>
+<script src="../icons.js"></script><script src="../theme-charts.js"></script>
+<style>body{margin:0}</style>
+</head>
+<body class="t-root">
+<div class="t-app">
+  <header class="t-header">
+    <div><p class="t-header-sub">2026 年 12 月</p><h1 class="t-header-title">统计</h1></div>
+    <span class="t-back" data-ic="calendar"></span>
+  </header>
+  <div class="t-segment"><span class="t-seg on">支出</span><span class="t-seg">收入</span></div>
+  <section class="t-kpis">
+    <div class="t-kpi c1"><span class="t-kpi-icon" data-ic="arrow-out"></span><span class="t-kpi-label">本月支出</span><span class="t-kpi-value">¥3,287</span></div>
+    <div class="t-kpi c2"><span class="t-kpi-icon" data-ic="calendar"></span><span class="t-kpi-label">日均</span><span class="t-kpi-value">¥329</span></div>
+    <div class="t-kpi c4"><span class="t-kpi-icon" data-ic="flame"></span><span class="t-kpi-label">最多一天</span><span class="t-kpi-value">¥568</span></div>
+  </section>
+  <div class="t-card" style="margin-top:14px">
+    <div class="t-card-head"><h2 class="t-card-title">分类占比</h2><span class="t-card-meta">共 5 类</span></div>
+    <div class="t-chart" id="donut" style="height:150px"></div>
+  </div>
+  <div class="t-card">
+    <div class="t-card-head"><h2 class="t-card-title">每天支出</h2><span class="t-card-meta">点一下看当天</span></div>
+    <div class="t-chart" id="trend" style="height:180px"></div>
+  </div>
+  <div class="t-card">
+    <div class="t-card-head"><h2 class="t-card-title">支出最多</h2><span class="t-card-meta">本月</span></div>
+    <div class="t-list" style="--item-bg:transparent;--item-shadow:none;--item-pad:8px 0;--item-gap:4px">
+      <div class="t-item"><span class="t-item-icon c3" data-ic="bag"></span><div class="t-item-body"><span class="t-item-title">冬季外套</span><div class="t-progress" style="margin-top:6px"><div class="t-progress-bar" style="width:100%"></div></div></div><span class="t-item-value">¥568</span></div>
+      <div class="t-item"><span class="t-item-icon c1" data-ic="food"></span><div class="t-item-body"><span class="t-item-title">朋友聚餐</span><div class="t-progress" style="margin-top:6px"><div class="t-progress-bar" style="width:62%"></div></div></div><span class="t-item-value">¥352</span></div>
+      <div class="t-item"><span class="t-item-icon c4" data-ic="film"></span><div class="t-item-body"><span class="t-item-title">演唱会门票</span><div class="t-progress" style="margin-top:6px"><div class="t-progress-bar" style="width:49%"></div></div></div><span class="t-item-value">¥280</span></div>
+    </div>
+  </div>
+  <nav class="t-tabbar">
+    <a class="t-tab" href="app-home.html"><span class="t-tab-icon" data-ic="home"></span><span>首页</span></a>
+    <a class="t-tab on"><span class="t-tab-icon" data-ic="pie"></span><span>统计</span></a>
+    <a class="t-tab add"><span class="t-tab-icon" data-ic="plus"></span><span>记一笔</span></a>
+    <a class="t-tab"><span class="t-tab-icon" data-ic="receipt"></span><span>明细</span></a>
+    <a class="t-tab"><span class="t-tab-icon" data-ic="user"></span><span>我的</span></a>
+  </nav>
+</div>
+<script>
+document.querySelectorAll("[data-ic]").forEach(function(el){el.innerHTML=tIcon(el.dataset.ic);});
+tCharts.donut(document.getElementById("donut"),{data:[{name:"餐饮",value:1206,color:"c1"},{name:"购物",value:1094,color:"c3"},{name:"娱乐",value:600,color:"c4"},{name:"交通",value:386,color:"c2"},{name:"其他",value:180,color:"c5"}],unit:"",fmt:function(v){return "¥"+v.toLocaleString()},center:"¥3,466",centerLabel:"本月支出"});
+var d=[];for(var i=1;i<=10;i++)d.push(i+"日");
+tCharts.line(document.getElementById("trend"),{labels:d,series:[{name:"支出",data:[120,86,302,198,264,95,568,240,178,74],color:"c1"}],fmt:function(v){return "¥"+v}});
+</script>
+</body>
+</html>
