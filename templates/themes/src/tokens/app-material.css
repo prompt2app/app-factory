@@ -1,0 +1,42 @@
+/* Material 3 material：安卓原生风。按种子色生成的色调层次（默认青绿）、28px 大圆角的容器色卡片、右下角扩展悬浮按钮、带药丸指示器的导航栏。
+   适合安卓用户为主的工具、健康、出行类 App。换种子色：改 --m-primary 等 --m-* 变量。 */
+:root{
+  --m-primary:#006a66;--m-on-primary:#fff;--m-primary-container:#9ef2eb;--m-on-primary-container:#00201e;--m-secondary-container:#cce8e5;--m-on-secondary-container:#051f1e;
+  --m-surface:#f4fbf9;--m-surface-container:#e9efed;--m-surface-container-high:#e3eae8;--m-on-surface:#161d1c;--m-on-surface-variant:#3f4948;--m-outline:#6f7978;
+  --font:"Roboto","Noto Sans SC","PingFang SC",system-ui,sans-serif;--side:16px;
+  --bg:var(--m-surface);--text:var(--m-on-surface);--title:var(--m-on-surface);--muted:var(--m-on-surface-variant);--label:var(--m-on-surface-variant);--placeholder:#8a9493;--link:var(--m-primary);--ok:var(--m-primary);--err:#ba1a1a;--warn:#8b5000;
+  --ok-bg:var(--m-primary-container);--err-bg:#ffdad6;--warn-bg:#ffdcbe;--chip-soft:var(--m-secondary-container);--track:var(--m-surface-container-high);
+  --h1:28px;--h1-w:500;--h1-ls:0;--h2:16px;--h2-w:500;--avatar-bg:var(--m-secondary-container);--avatar-text:var(--m-on-secondary-container);--back-bg:transparent;--back-shadow:none;
+  --r-hero:28px;--hero-bg:var(--m-primary-container);--hero-text:var(--m-on-primary-container);--hero-sub:var(--m-on-primary-container);--hero-value:var(--m-on-primary-container);--hero-w:500;--hero-shadow:none;
+  --chip-bg:rgba(0,106,102,.12);--chip-text:#00504c;--ring:var(--m-primary);--ring-track:rgba(0,106,102,.16);--ring-hole:var(--m-primary-container);--ring-text:var(--m-on-primary-container);
+  --grid-gap:8px;--entry-pad:14px 4px 12px;--entry-align:center;--entry-text-align:center;--r-entry:20px;--entry-bg:var(--m-surface-container);--entry-shadow:none;--r-icon:16px;
+  --c1:#7a2e00;--c1-bg:#ffdbc9;--c2:#00497d;--c2-bg:#d1e4ff;--c3:#7d0f4a;--c3-bg:#ffd8e7;--c4:#3e2a80;--c4-bg:#e6deff;--c5:#00504c;--c5-bg:#9ef2eb;
+  --list-pad:0;--r-list:24px;--list-bg:transparent;--list-shadow:none;--item-gap:3px;--item-pad:12px 16px;--r-item:4px;--item-bg:#fff;--item-shadow:none;--item-icon:42px;--r-item-icon:50%;--item-title-w:500;--value-w:500;--sep-left:0;--sep-h:0;--sep:transparent;
+  --r-card:24px;--card:var(--m-surface-container);--card-shadow:none;--card-border:0;
+  --r-btn:99px;--btn-bg:transparent;--btn-text:var(--m-primary);--btn-border:1px solid var(--m-outline);--primary-fill:var(--m-primary);--on-primary:var(--m-on-primary);--primary-shadow:none;
+  --r-input:4px 4px 0 0;--input-bg:var(--m-surface-container-high);--input-border:0;
+  --seg-pad:0;--r-seg:99px;--seg-bg:transparent;--r-seg-item:99px;--seg-item-bg:transparent;--seg-item-shadow:inset 0 0 0 1px var(--m-outline);--seg-on-bg:var(--m-secondary-container);--seg-on-text:var(--m-on-secondary-container);--seg-on-shadow:inset 0 0 0 1px var(--m-outline);
+  --tab-inset:0px;--tab-bottom:0px;--tab-h:80px;--tab-pad-b:0px;--r-tab:0;--tab-bg:var(--m-surface-container-high);--tab-shadow:none;--tab-border:0;--tab-text:var(--m-on-surface-variant);--tab-on:var(--m-on-surface);
+  --fab-bottom:96px;--fab-bg:var(--m-primary-container);--fab-text:var(--m-on-primary-container);--fab-shadow:0 3px 6px rgba(0,0,0,.15),0 1px 3px rgba(0,0,0,.1);
+  --rail-w:220px;--rail-bg:var(--m-surface);--rail-border:0;--rail-on-bg:var(--m-secondary-container);--rail-on-text:var(--m-on-secondary-container);
+  --toast-bg:#2b3231;--toast-text:#ecf2f0;
+}
+.t-list{gap:3px}
+.t-list .t-item:first-child{border-radius:20px 20px 4px 4px}
+.t-list .t-item:last-child{border-radius:4px 4px 20px 20px}
+.t-list .t-item:only-child{border-radius:20px}
+.t-input{border-bottom:1px solid var(--m-on-surface-variant)}
+.t-tab{gap:4px;font-weight:500;font-size:12px}
+.t-tab-icon{width:64px;height:32px;border-radius:16px}
+.t-tab.on .t-tab-icon{background:var(--m-secondary-container);color:var(--m-on-secondary-container)}
+.t-tab.add{display:none}
+.t-fab{display:flex}
+@media (min-width:900px){.t-tab-icon{width:auto;height:auto;background:none!important}}
+@media (prefers-color-scheme:dark){
+  :root{
+    --m-primary:#82d5cf;--m-on-primary:#003735;--m-primary-container:#00504c;--m-on-primary-container:#9ef2eb;--m-secondary-container:#324b49;--m-on-secondary-container:#cce8e5;
+    --m-surface:#0e1514;--m-surface-container:#1a2120;--m-surface-container-high:#252b2a;--m-on-surface:#dde4e2;--m-on-surface-variant:#bec9c7;--m-outline:#889392;
+    --item-bg:#1a2120;--chip-bg:rgba(130,213,207,.16);--chip-text:#9ef2eb;--ring-track:rgba(130,213,207,.2);--err:#ffb4ab;--err-bg:#93000a;
+    --c1:#ffdbc9;--c1-bg:#723600;--c2:#d1e4ff;--c2-bg:#004a77;--c3:#ffd8e7;--c3-bg:#7d0f4a;--c4:#e6deff;--c4-bg:#4a3a8f;--c5:#9ef2eb;--c5-bg:#00504c;
+  }
+}

@@ -1,0 +1,20 @@
+/* 经典后台 classic：Ant Design 风。深色侧栏、蓝色主色、白底卡片、8px 圆角，稳重、信息密度高。适合 ERP、进销存、财务、政企。 */
+:root{
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--fs:14px;
+  --primary:#1677ff;--primary-fill:#1677ff;--on-primary:#fff;--primary-shadow:0 2px 0 rgba(5,145,255,.1);--focus-ring:rgba(5,145,255,.12);
+  --bg:#f5f5f5;--card:#fff;--text:rgba(0,0,0,.88);--muted:rgba(0,0,0,.45);--label:rgba(0,0,0,.88);--placeholder:rgba(0,0,0,.25);
+  --line:#f0f0f0;--line-soft:#f0f0f0;--th-bg:#fafafa;--th-text:rgba(0,0,0,.88);--row-hover:#fafafa;--link:#1677ff;
+  --side-w:220px;--side-bg:#001529;--side-text:rgba(255,255,255,.65);--side-border:0;--side-shadow:none;--side-brand:#fff;--side-group:rgba(255,255,255,.35);--side-hover:rgba(255,255,255,.06);--side-on-bg:#1677ff;--side-on-text:#fff;--side-on-w:400;--side-on-shadow:none;
+  --logo-bg:#1677ff;--logo-text:#fff;--top-h:56px;--top-bg:#fff;--top-border:0;--top-shadow:0 1px 4px rgba(0,21,41,.08);
+  --input-bg:#fff;--input-border:#d9d9d9;--field-bg:#fff;--field-border:#d9d9d9;--avatar-bg:#1677ff;--avatar-text:#fff;
+  --pad:24px;--gap:16px;--h1:20px;--h1-w:600;--h1-ls:0;--btn-h:32px;--btn-bg:#fff;--btn-border:#d9d9d9;--ghost-bg:#fff;--ghost-border:#d9d9d9;
+  --r-sm:6px;--r-menu:6px;--r-input:6px;--r-btn:6px;--r-card:8px;--r-icon:8px;--r-tag:4px;--r-modal:8px;
+  --card-border:0;--card-shadow:0 1px 2px rgba(0,0,0,.03),0 1px 6px -1px rgba(0,0,0,.02),0 2px 4px rgba(0,0,0,.02);
+  --stat-fs:30px;--stat-w:600;--stat-ls:0;--stat-color:rgba(0,0,0,.88);--stat-icon-border:0;
+  --c1:#1677ff;--c1-bg:#e6f4ff;--c2:#52c41a;--c2-bg:#f6ffed;--c3:#722ed1;--c3-bg:#f9f0ff;--c4:#fa8c16;--c4-bg:#fff7e6;
+  --stat-hero-bg:#1677ff;--stat-hero-shadow:0 6px 16px rgba(22,119,255,.25);--stat-hero-border:0;--stat-hero-text:#fff;--stat-hero-icon-bg:rgba(255,255,255,.2);
+  --ok:#52c41a;--ok-text:#389e0d;--ok-bg:#f6ffed;--ok-bd:#b7eb8f;--warn:#fa8c16;--warn-text:#d46b08;--warn-bg:#fff7e6;--warn-bd:#ffd591;--err:#ff4d4f;--err-text:#cf1322;--err-bg:#fff2f0;--err-bd:#ffccc7;--info-text:#0958d9;--info-bg:#e6f4ff;--info-bd:#91caff;
+  --tag-border-w:1px;--tag-dot:none;--chip-bg:#f5f5f5;--tab-on:#1677ff;--tab-on-chip:#e6f4ff;
+  --pager-border:#d9d9d9;--pager-bg:#fff;--pager-on-bg:#fff;--pager-on-border:#1677ff;--pager-on-text:#1677ff;
+  --mask:rgba(0,0,0,.45);--modal-shadow:0 6px 16px rgba(0,0,0,.08),0 3px 6px -4px rgba(0,0,0,.12),0 9px 28px 8px rgba(0,0,0,.05);--toast-bg:#fff;--toast-text:rgba(0,0,0,.88);
+}

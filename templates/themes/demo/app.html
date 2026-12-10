@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>App 主题示例</title>
+<!-- 示例：同一份页面换主题文件就换样子。真实项目只引入一个主题文件。图标可以用 SVG、AI 生成的小图或 emoji（.t-entry-icon 里放 emoji 会自动放大） -->
+<link rel="stylesheet" id="theme" href="../app-bright.css">
+<script>var t=new URLSearchParams(location.search).get("t");if(t)document.getElementById("theme").href="../app-"+t+".css";</script>
+<style>body{margin:0}</style>
+</head>
+<body class="t-root">
+<div class="t-app">
+  <header class="t-header">
+    <div><p class="t-header-sub">12月10日 星期四</p><h1 class="t-header-title">小账本</h1></div>
+    <span class="t-avatar">林</span>
+  </header>
+  <section class="t-hero">
+    <div class="t-hero-body">
+      <p class="t-hero-label">本月支出</p>
+      <p class="t-hero-value">¥3,286.50</p>
+      <div class="t-chips"><span class="t-chip">预算剩余 ¥1,713</span><span class="t-chip">比上月 −12%</span></div>
+    </div>
+    <div class="t-ring" style="--p:66"><div class="t-ring-inner"><span class="t-ring-value">66%</span><span class="t-ring-label">预算已用</span></div></div>
+  </section>
+  <section class="t-grid">
+    <a class="t-entry c1"><span class="t-entry-icon">🍜</span><span class="t-entry-title">餐饮</span><span class="t-entry-sub">¥1,206</span></a>
+    <a class="t-entry c2"><span class="t-entry-icon">🚇</span><span class="t-entry-title">交通</span><span class="t-entry-sub">¥386</span></a>
+    <a class="t-entry c3"><span class="t-entry-icon">🛍️</span><span class="t-entry-title">购物</span><span class="t-entry-sub">¥1,094</span></a>
+    <a class="t-entry c4"><span class="t-entry-icon">🎮</span><span class="t-entry-title">娱乐</span><span class="t-entry-sub">¥600</span></a>
+  </section>
+  <div class="t-section"><h2 class="t-section-title">最近记录</h2><a class="t-section-more">全部</a></div>
+  <div class="t-list">
+    <div class="t-item"><span class="t-item-icon c1">🍜</span><div class="t-item-body"><span class="t-item-title">午饭 · 沙县小吃</span><span class="t-item-sub">今天 12:20 · 微信支付</span></div><span class="t-item-value">−¥18.00</span></div>
+    <div class="t-item"><span class="t-item-icon c2">🚇</span><div class="t-item-body"><span class="t-item-title">地铁通勤</span><span class="t-item-sub">今天 08:45 · 交通卡</span></div><span class="t-item-value">−¥5.00</span></div>
+    <div class="t-item"><span class="t-item-icon c5">💰</span><div class="t-item-body"><span class="t-item-title">工资</span><span class="t-item-sub">12月9日 · 招商银行</span></div><span class="t-item-value in">+¥12,500.00</span></div>
+    <div class="t-item"><span class="t-item-icon c3">🛒</span><div class="t-item-body"><span class="t-item-title">超市采购</span><span class="t-item-sub">12月8日 · 支付宝</span></div><span class="t-item-value">−¥236.80</span></div>
+  </div>
+  <div class="t-section"><h2 class="t-section-title">记一笔</h2></div>
+  <div class="t-card">
+    <div class="t-segment"><span class="t-seg on">支出</span><span class="t-seg">收入</span><span class="t-seg">转账</span></div>
+    <div style="height:14px"></div>
+    <label class="t-field"><span class="t-label">金额<span class="t-req">*</span></span><input class="t-input" placeholder="0.00"></label>
+    <button class="t-btn primary block">保存</button>
+  </div>
+  <button class="t-fab">＋ 记一笔</button>
+  <nav class="t-tabbar">
+    <a class="t-tab on"><span class="t-tab-icon">🏠</span><span>首页</span></a>
+    <a class="t-tab"><span class="t-tab-icon">📊</span><span>统计</span></a>
+    <a class="t-tab add"><span class="t-tab-icon">＋</span><span>记一笔</span></a>
+    <a class="t-tab"><span class="t-tab-icon">👛</span><span>预算</span></a>
+    <a class="t-tab"><span class="t-tab-icon">👤</span><span>我的</span></a>
+  </nav>
+</div>
+</body>
+</html>

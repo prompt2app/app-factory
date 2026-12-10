@@ -1,0 +1,37 @@
+/* iOS 简约 ios：系统灰底、超大标题、白色分组圆角列表、系统彩色图标方块、毛玻璃底栏，干净克制。适合工具、效率、笔记、设置类 App。 */
+:root{
+  --font:-apple-system,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;--side:16px;
+  --bg:#f2f2f7;--text:#000;--title:#000;--muted:#8e8e93;--label:#3c3c43;--placeholder:#c7c7cc;--link:#007aff;--ok:#34c759;--err:#ff3b30;--warn:#ff9500;
+  --ok-bg:rgba(52,199,89,.14);--err-bg:rgba(255,59,48,.12);--warn-bg:rgba(255,149,0,.14);--chip-soft:rgba(0,122,255,.1);--track:#e5e5ea;
+  --h1:34px;--h1-w:700;--h1-ls:.3px;--h2:20px;--h2-w:700;--avatar-bg:#d1d1d6;--avatar-text:#fff;--back-bg:transparent;--back-shadow:none;
+  --r-hero:14px;--hero-bg:#fff;--hero-text:#000;--hero-sub:#8e8e93;--hero-value:#000;--hero-w:700;--hero-shadow:none;
+  --chip-bg:#f2f2f7;--chip-text:#3c3c43;--ring:#007aff;--ring-track:#e5e5ea;--ring-hole:#fff;--ring-text:#000;
+  --grid-gap:0;--entry-pad:14px 4px 12px;--entry-align:center;--entry-text-align:center;--r-entry:0;--entry-bg:#fff;--entry-shadow:none;--r-icon:11px;
+  --c1:#fff;--c1-bg:#ff9500;--c2:#fff;--c2-bg:#007aff;--c3:#fff;--c3-bg:#ff2d55;--c4:#fff;--c4-bg:#af52de;--c5:#fff;--c5-bg:#34c759;
+  --list-pad:0;--r-list:14px;--list-bg:#fff;--list-shadow:none;--item-gap:0;--item-pad:11px 16px;--r-item:0;--item-bg:transparent;--item-shadow:none;--item-icon:32px;--r-item-icon:8px;--item-title-w:500;--value-w:400;--sep-left:60px;--sep-h:.5px;--sep:rgba(60,60,67,.29);
+  --r-card:14px;--card:#fff;--card-shadow:none;--card-border:0;
+  --r-btn:14px;--btn-bg:#fff;--btn-text:#007aff;--btn-border:0;--primary-fill:#007aff;--on-primary:#fff;--primary-shadow:none;
+  --r-input:12px;--input-bg:#fff;--input-border:0;
+  --seg-pad:2px;--r-seg:9px;--seg-bg:rgba(118,118,128,.12);--r-seg-item:7px;--seg-item-bg:transparent;--seg-item-shadow:none;--seg-on-bg:#fff;--seg-on-text:#000;--seg-on-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04);
+  --tab-inset:0px;--tab-bottom:0px;--tab-h:84px;--tab-pad-b:20px;--r-tab:0;--tab-bg:rgba(249,249,249,.86);--tab-shadow:none;--tab-border:.5px solid rgba(60,60,67,.29);--tab-text:#999;--tab-on:#007aff;
+  --fab-bottom:100px;--fab-bg:#007aff;--fab-text:#fff;--fab-shadow:0 6px 16px rgba(0,122,255,.3);
+  --rail-w:230px;--rail-bg:rgba(242,242,247,.9);--rail-border:.5px solid rgba(60,60,67,.29);--rail-on-bg:rgba(0,122,255,.12);--rail-on-text:#007aff;
+  --toast-bg:rgba(30,30,30,.86);--toast-text:#fff;
+}
+.t-header{padding-top:calc(28px + env(safe-area-inset-top))}
+.t-grid{border-radius:14px;overflow:hidden;background:#fff}
+.t-grid .t-entry + .t-entry{box-shadow:-.5px 0 0 rgba(60,60,67,.18)}
+.t-grid.cols-2,.t-grid.cols-3{gap:10px;background:transparent;border-radius:0;overflow:visible}
+.t-grid.cols-2 .t-entry,.t-grid.cols-3 .t-entry{border-radius:14px;box-shadow:none}
+.t-tab.add .t-tab-icon{width:28px;height:28px;border-radius:50%;background:#007aff;color:#fff}
+.t-tab.add{color:#999}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#000;--text:#fff;--title:#fff;--muted:#8e8e93;--label:#ebebf5;--placeholder:#48484a;--link:#0a84ff;--ok:#30d158;--err:#ff453a;--warn:#ff9f0a;
+    --hero-bg:#1c1c1e;--hero-text:#fff;--hero-value:#fff;--chip-bg:#2c2c2e;--chip-text:#ebebf5;--ring:#0a84ff;--ring-track:#38383a;--ring-hole:#1c1c1e;--ring-text:#fff;
+    --entry-bg:#1c1c1e;--list-bg:#1c1c1e;--card:#1c1c1e;--btn-bg:#1c1c1e;--btn-text:#0a84ff;--primary-fill:#0a84ff;--input-bg:#1c1c1e;--sep:rgba(84,84,88,.65);--track:#38383a;
+    --seg-bg:rgba(118,118,128,.24);--seg-on-bg:#636366;--seg-on-text:#fff;
+    --tab-bg:rgba(22,22,22,.86);--tab-border:.5px solid rgba(84,84,88,.65);--tab-on:#0a84ff;--rail-bg:rgba(28,28,30,.9);--rail-on-bg:rgba(10,132,255,.2);--rail-on-text:#0a84ff;
+  }
+  .t-grid{background:#1c1c1e}
+}

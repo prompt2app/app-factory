@@ -1,0 +1,86 @@
+# 界面主题（theme kits）
+
+每个主题是一份写好的样式文件：颜色、字号、圆角、阴影和常用组件（按钮、输入框、卡片、表格、标签、侧边菜单、
+底部导航……）都在里面。项目引入一个主题文件，页面用它的 `t-` 组件类来拼，同一个主题每次生成都长一个样子。
+
+示例页面（照着拼）：`demo/biz.html`（业务系统）、`demo/app.html`（App）。在浏览器打开时加 `?t=<主题>` 可以换主题看。
+
+## 有哪些主题
+
+请求里的「界面主题：XX」用的是网站上按钮的名字，中文、英文、日文都可能出现，按下表对应到文件。
+
+### 业务系统（`biz-*`）
+
+| 文件 | 中文 | English | 日本語 | 适合 |
+|---|---|---|---|---|
+| `biz-classic` | 经典后台 | Classic admin | クラシック管理画面 | ERP、进销存、财务、政企；Ant Design 风，深色侧栏、蓝色主色、信息密度高 |
+| `biz-modern` | 简洁现代 | Clean modern | シンプルモダン | SaaS、互联网团队、项目管理、CRM；黑白灰配靛蓝、细边框、大号数字 |
+| `biz-fresh` | 清新企业 | Fresh business | さわやかビジネス | OA、人事、行政、门店、教育；白色侧栏、亮蓝、圆角卡片 |
+| `biz-dark` | 暗色科技 | Dark tech | ダークテック | 监控、运维、数据分析、物联网、安防；深海蓝底、青色强调 |
+
+### App（`app-*`）
+
+| 文件 | 中文 | English | 日本語 | 适合 |
+|---|---|---|---|---|
+| `app-bright` | 明亮活泼 | Bright & playful | 明るくポップ | 生活、学习、儿童、健康、记账等大众 App；渐变主卡、彩色入口、悬浮胶囊底栏 |
+| `app-ios` | iOS 简约 | iOS minimal | iOS シンプル | 工具、效率、笔记、设置类；大标题、分组列表、系统色图标、毛玻璃底栏 |
+| `app-material` | Material 3 | Material 3 | Material 3 | 安卓用户为主的工具、健康、出行；色调卡片、悬浮按钮、药丸导航 |
+| `app-premium` | 暗黑高级 | Dark premium | ダークプレミアム | 理财、会员、奢侈品、高端服务；近黑底、香槟金、细描边（只有深色） |
+
+`app-bright`、`app-ios`、`app-material` 自带深色版本，跟随系统深浅色（`prefers-color-scheme`）。
+
+## 怎么引入
+
+- **Tauri 项目（桌面、安卓）**：把 `<主题>.css` 复制成 `src/theme.css`，在 `main.ts` 里最先 `import "./theme.css"`，
+  再引入自己的样式；`<body class="t-root">`。
+- **uni-app 项目（H5、小程序）**：把 `<主题>.uni.css` 复制成 `uniapp/src/styles/theme.css`，在 `App.vue` 的
+  `<style>` 里 `@import "./styles/theme.css";`。页面根节点加 `t-root`（App 用 `t-app`）。小程序里底部导航用
+  自定义 tabBar 组件（`pages.json` 里 `"custom": true`）套 `.t-tabbar`。
+- 复制过去后不要改主题文件本身。换主色只改变量：`app-bright` 改 `--brand-1/--brand-2/--brand-shadow`，
+  `app-material` 改 `--m-*`，其他主题改 `--primary/--primary-fill/--link`；在自己的样式文件里覆盖。
+- 自己写的样式（页面布局、特殊组件）里的颜色、圆角、阴影一律用主题变量（`var(--card)`、`var(--r-card)`……），
+  不要写死颜色，这样换主题时整体一起换。
+
+## 组件类一览
+
+### 业务系统
+
+- 布局：`t-layout` > `t-side`（`t-brand` `t-logo`，`t-menu` > `t-menu-group` / `t-menu-item.on` `t-badge`）+
+  `t-main` > `t-topbar`（`t-crumb` `t-crumb-cur`，`t-top-right` `t-search` `t-avatar`）+ `t-content`
+- 页头：`t-page-head` > `t-title` `t-desc` + `t-actions`
+- 统计：`t-stats` > `t-stat.c1..c4`（第一张可加 `.hero` 做主色卡）> `t-stat-icon` `t-stat-label` `t-stat-value`
+  `t-stat-unit` `t-stat-delta.up/.down/.warn`
+- 卡片：`t-card`（`t-card-head` `t-card-body`）
+- 筛选和表单：`t-filters`，`t-field` > `t-label`（`t-req`）+ `t-input`（输入框、下拉、`textarea`），`t-form-grid`（两列，
+  `.full` 占整行），`t-error`
+- 按钮：`t-btn` `.primary` `.ghost` `.danger` `.sm`
+- 页签：`t-tabs` > `t-tab.on` `t-count`
+- 表格：`t-table-wrap` > `t-table` > `t-thead` / `t-tbody` > `t-tr` > `t-th` / `t-td`（真 `<table>` 或 `view` 都行）；
+  `t-cell-main` `t-cell-sub` `t-code` `t-num` `t-ops` `t-link`
+- 状态：`t-tag.ok/.warn/.err/.info/.off`，`t-text-ok/-warn/-err`
+- 分页：`t-pager` > `t-pages` > `t-page.on`
+- 其他：`t-empty`（`t-empty-title`）、`t-mask` > `t-modal`（`t-modal-head/-body/-foot`）、`t-toast`、`t-progress` > `t-progress-bar`、`t-muted`
+- 窄屏（≤900px）侧栏自动收起（`.t-side.open` 弹出），统计卡两列，表单一列。
+
+### App
+
+- 页面：`t-app`（有底部导航时；没有加 `.no-tabbar`）
+- 页头：`t-header` > `t-header-sub` `t-header-title` + `t-avatar`；子页面 `t-nav` > `t-back` `t-nav-title`
+- 主卡：`t-hero` > `t-hero-body`（`t-hero-label` `t-hero-value` 或 `t-hero-title`，`t-chips` > `t-chip`）+
+  `t-ring`（`style="--p:66"`）> `t-ring-inner` > `t-ring-value` `t-ring-label`
+- 入口：`t-grid`（默认 4 列，`.cols-2` `.cols-3`）> `t-entry.c1..c5` > `t-entry-icon` `t-entry-title` `t-entry-sub`
+- 分区：`t-section` > `t-section-title` `t-section-more`
+- 列表：`t-list` > `t-item` > `t-item-icon.c1..c5` + `t-item-body`（`t-item-title` `t-item-sub`）+
+  `t-item-value`（`.in` 绿 `.out` 红）或 `t-arrow`
+- 卡片：`t-card`；按钮：`t-btn` `.primary` `.block` `.sm`；表单：`t-field` > `t-label` + `t-input`
+- 分段选择：`t-segment` > `t-seg.on`；标签：`t-tag.ok/.warn/.err`；进度：`t-progress` > `t-progress-bar`
+- 空状态：`t-empty` > `t-empty-icon` `t-empty-title`
+- 底部导航：`t-tabbar` > `t-tab.on`（`t-tab-icon` + 文字），中间大按钮用 `t-tab.add`；Material 3 用 `t-fab` 代替
+- 电脑窗口（≥900px）里底部导航自动变成左侧导航栏，内容加宽，不用另写。
+
+图标：SVG（加 `t-ic`）、AI 生成的小图，或者 emoji（放在 `t-entry-icon` / `t-item-icon` / `t-tab-icon` 里会自动放大）。
+
+## 修改主题
+
+改 `src/base-*.css`（组件）或 `src/tokens/*.css`（各主题变量和细节），然后 `python3 templates/themes/build.py`
+重新生成 `<主题>.css` 和 `<主题>.uni.css`。脚本会拒绝小程序不支持的写法（`*`、`html`、`body` 选择器）。

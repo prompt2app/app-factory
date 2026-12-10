@@ -1,0 +1,20 @@
+/* 清新企业 fresh：飞书 / Element 风。浅灰底、白色侧栏、亮蓝主色、12px 圆角、柔和阴影，图标带浅色底，亲和明快。适合 OA、人事、行政、门店、教育。 */
+:root{
+  --font:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei",-apple-system,sans-serif;--mono:ui-monospace,Menlo,Consolas,monospace;--fs:14px;
+  --primary:#3370ff;--primary-fill:#3370ff;--on-primary:#fff;--primary-shadow:0 4px 10px rgba(51,112,255,.25);--focus-ring:rgba(51,112,255,.15);
+  --bg:#f2f3f5;--card:#fff;--text:#1f2329;--muted:#8f959e;--label:#646a73;--placeholder:#bbbfc4;
+  --line:#ebedf0;--line-soft:#f2f3f5;--th-bg:#f5f6f7;--th-text:#646a73;--row-hover:#f5f8ff;--link:#3370ff;
+  --side-w:224px;--side-bg:#fff;--side-text:#1f2329;--side-border:0;--side-shadow:1px 0 0 #ebedf0;--side-brand:#1f2329;--side-group:#8f959e;--side-hover:#f2f3f5;--side-on-bg:#e1eaff;--side-on-text:#3370ff;--side-on-w:600;--side-on-shadow:none;
+  --logo-bg:linear-gradient(135deg,#4e83fd,#3370ff);--logo-text:#fff;--top-h:60px;--top-bg:#fff;--top-border:0;--top-shadow:0 1px 0 #ebedf0;
+  --input-bg:#fff;--input-border:#d0d3d6;--field-bg:#f5f6f7;--field-border:transparent;--avatar-bg:linear-gradient(135deg,#ffb35c,#ff7d45);--avatar-text:#fff;
+  --pad:20px 24px;--gap:16px;--h1:22px;--h1-w:600;--h1-ls:0;--btn-h:34px;--btn-bg:#fff;--btn-border:#d0d3d6;--ghost-bg:#f2f3f5;--ghost-border:transparent;
+  --r-sm:8px;--r-menu:8px;--r-input:8px;--r-btn:8px;--r-card:12px;--r-icon:12px;--r-tag:6px;--r-modal:14px;
+  --card-border:0;--card-shadow:0 2px 8px rgba(31,35,41,.04);
+  --stat-fs:30px;--stat-w:600;--stat-ls:0;--stat-color:#1f2329;--stat-icon-border:0;
+  --c1:#3370ff;--c1-bg:#e1eaff;--c2:#00b42a;--c2-bg:#e8ffea;--c3:#7b61ff;--c3-bg:#efebff;--c4:#ff8800;--c4-bg:#fff3e8;
+  --stat-hero-bg:linear-gradient(135deg,#4e83fd 0%,#3370ff 100%);--stat-hero-shadow:0 8px 20px rgba(51,112,255,.25);--stat-hero-border:0;--stat-hero-text:#fff;--stat-hero-icon-bg:rgba(255,255,255,.2);
+  --ok:#00a32a;--ok-text:#00a32a;--ok-bg:#e8ffea;--ok-bd:transparent;--warn:#e07b00;--warn-text:#e07b00;--warn-bg:#fff3e8;--warn-bd:transparent;--err:#f54a45;--err-text:#f54a45;--err-bg:#fff0ef;--err-bd:transparent;--info-text:#3370ff;--info-bg:#e1eaff;--info-bd:transparent;
+  --tag-border-w:0;--tag-dot:none;--chip-bg:#f2f3f5;--tab-on:#3370ff;--tab-on-chip:#e1eaff;
+  --pager-border:transparent;--pager-bg:#f2f3f5;--pager-on-bg:#3370ff;--pager-on-border:#3370ff;--pager-on-text:#fff;
+  --mask:rgba(31,35,41,.45);--modal-shadow:0 12px 32px rgba(31,35,41,.12);--toast-bg:#fff;--toast-text:#1f2329;
+}

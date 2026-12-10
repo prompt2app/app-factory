@@ -1,0 +1,23 @@
+/* 暗黑高级 premium：近黑底、香槟金强调、细描边卡片、金色渐变数字，沉稳有质感。适合理财、会员、奢侈品、高端服务类 App。只有深色。 */
+:root{
+  --font:"PingFang SC","HarmonyOS Sans SC",-apple-system,sans-serif;--side:16px;color-scheme:dark;
+  --bg:#0c0c0f;--text:#ecebe8;--title:#f5f2ea;--muted:#8a8780;--label:#cfccc4;--placeholder:#5a5852;--link:#d9b77a;--ok:#d9b77a;--err:#ff7b72;--warn:#f0b37e;
+  --ok-bg:rgba(217,183,122,.14);--err-bg:rgba(255,123,114,.14);--warn-bg:rgba(240,179,126,.14);--chip-soft:rgba(217,183,122,.12);--track:rgba(255,255,255,.08);
+  --h1:24px;--h1-w:600;--h1-ls:.5px;--h2:17px;--h2-w:600;--avatar-bg:linear-gradient(135deg,#f0d9a8,#b8894a);--avatar-text:#1a1408;--back-bg:#17171b;--back-shadow:0 0 0 1px rgba(255,255,255,.08);
+  --r-hero:22px;--hero-bg:linear-gradient(145deg,#26231d 0%,#16151a 60%,#121115 100%);--hero-text:#f5f2ea;--hero-sub:#a8a398;--hero-value:#e3c48d;--hero-w:700;--hero-shadow:0 0 0 1px rgba(217,183,122,.22),0 20px 40px rgba(0,0,0,.5);
+  --chip-bg:rgba(217,183,122,.12);--chip-text:#e3c48d;--ring:#d9b77a;--ring-track:rgba(255,255,255,.08);--ring-hole:#1b1a1d;--ring-text:#e3c48d;
+  --grid-gap:10px;--entry-pad:14px 6px 12px;--entry-align:center;--entry-text-align:center;--r-entry:18px;--entry-bg:#17171b;--entry-shadow:0 0 0 1px rgba(255,255,255,.06);--r-icon:14px;
+  --c1:#f0b37e;--c1-bg:rgba(240,179,126,.12);--c2:#8fb4ff;--c2-bg:rgba(143,180,255,.12);--c3:#f29ac2;--c3-bg:rgba(242,154,194,.12);--c4:#b9a3ff;--c4-bg:rgba(185,163,255,.12);--c5:#d9b77a;--c5-bg:rgba(217,183,122,.14);
+  --list-pad:0 16px;--r-list:18px;--list-bg:#17171b;--list-shadow:0 0 0 1px rgba(255,255,255,.06);--item-gap:0;--item-pad:14px 0;--r-item:0;--item-bg:transparent;--item-shadow:none;--item-icon:42px;--r-item-icon:12px;--item-title-w:600;--value-w:600;--sep-left:0;--sep-h:1px;--sep:rgba(255,255,255,.06);
+  --r-card:18px;--card:#17171b;--card-shadow:0 0 0 1px rgba(255,255,255,.06);--card-border:0;
+  --r-btn:14px;--btn-bg:#17171b;--btn-text:#e3c48d;--btn-border:1px solid rgba(217,183,122,.35);--primary-fill:linear-gradient(135deg,#f0d9a8,#b8894a);--on-primary:#1a1408;--primary-shadow:0 8px 20px rgba(184,137,74,.25);
+  --r-input:12px;--input-bg:#17171b;--input-border:1px solid rgba(255,255,255,.1);
+  --seg-pad:4px;--r-seg:14px;--seg-bg:#17171b;--r-seg-item:10px;--seg-item-bg:transparent;--seg-item-shadow:none;--seg-on-bg:rgba(217,183,122,.16);--seg-on-text:#e3c48d;--seg-on-shadow:inset 0 0 0 1px rgba(217,183,122,.35);
+  --tab-inset:16px;--tab-bottom:22px;--tab-h:64px;--tab-pad-b:0px;--r-tab:22px;--tab-bg:rgba(28,28,32,.86);--tab-shadow:0 0 0 1px rgba(255,255,255,.08),0 16px 40px rgba(0,0,0,.6);--tab-border:0;--tab-text:#6f6c66;--tab-on:#e3c48d;
+  --fab-bottom:100px;--fab-bg:linear-gradient(135deg,#f0d9a8,#b8894a);--fab-text:#1a1408;--fab-shadow:0 8px 20px rgba(184,137,74,.3);
+  --rail-w:220px;--rail-bg:#111114;--rail-border:1px solid rgba(255,255,255,.06);--rail-on-bg:rgba(217,183,122,.14);--rail-on-text:#e3c48d;
+  --toast-bg:#26231d;--toast-text:#f5f2ea;
+}
+.t-hero-value{background:linear-gradient(180deg,#fff3d6,#d9b77a);-webkit-background-clip:text;background-clip:text;color:transparent}
+.t-hero::after{content:"";position:absolute;right:-60px;top:-80px;width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,rgba(217,183,122,.18),transparent 65%)}
+.t-tab.add .t-tab-icon{width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#f0d9a8,#b8894a);color:#1a1408}

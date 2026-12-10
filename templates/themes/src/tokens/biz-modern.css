@@ -1,0 +1,20 @@
+/* 简洁现代 modern：Linear / shadcn 风。黑白灰配靛蓝、发丝细边框、几乎无阴影、大号数字，精致克制。适合 SaaS、互联网团队、项目管理、CRM。 */
+:root{
+  --font:"Inter","SF Pro Text",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;--mono:"SF Mono",ui-monospace,Menlo,Consolas,monospace;--fs:14px;
+  --primary:#4f46e5;--primary-fill:#18181b;--on-primary:#fafafa;--primary-shadow:0 1px 2px rgba(0,0,0,.12);--focus-ring:rgba(79,70,229,.15);
+  --bg:#fafafa;--card:#fff;--text:#09090b;--muted:#71717a;--label:#3f3f46;--placeholder:#a1a1aa;
+  --line:#e4e4e7;--line-soft:#f4f4f5;--th-bg:#fff;--th-text:#71717a;--row-hover:#fafafa;--link:#4f46e5;
+  --side-w:232px;--side-bg:#fafafa;--side-text:#52525b;--side-border:1px solid #e4e4e7;--side-shadow:none;--side-brand:#09090b;--side-group:#a1a1aa;--side-hover:#f4f4f5;--side-on-bg:#fff;--side-on-text:#09090b;--side-on-w:550;--side-on-shadow:0 0 0 1px #e4e4e7,0 1px 2px rgba(0,0,0,.05);
+  --logo-bg:#18181b;--logo-text:#fff;--top-h:56px;--top-bg:#fff;--top-border:1px solid #e4e4e7;--top-shadow:none;
+  --input-bg:#fff;--input-border:#e4e4e7;--field-bg:#fff;--field-border:#e4e4e7;--avatar-bg:#eef2ff;--avatar-text:#4f46e5;
+  --pad:28px 32px;--gap:16px;--h1:24px;--h1-w:650;--h1-ls:-.4px;--btn-h:36px;--btn-bg:#fff;--btn-border:#e4e4e7;--ghost-bg:#fff;--ghost-border:#e4e4e7;
+  --r-sm:8px;--r-menu:8px;--r-input:8px;--r-btn:8px;--r-card:12px;--r-icon:10px;--r-tag:99px;--r-modal:14px;
+  --card-border:1px solid #e4e4e7;--card-shadow:0 1px 2px rgba(0,0,0,.03);
+  --stat-fs:32px;--stat-w:650;--stat-ls:-1px;--stat-color:#09090b;--stat-icon-border:1px solid #e4e4e7;
+  --c1:#4f46e5;--c1-bg:#fff;--c2:#059669;--c2-bg:#fff;--c3:#0284c7;--c3-bg:#fff;--c4:#d97706;--c4-bg:#fff;
+  --stat-hero-bg:#18181b;--stat-hero-shadow:none;--stat-hero-border:1px solid #18181b;--stat-hero-text:#fafafa;--stat-hero-icon-bg:rgba(255,255,255,.1);
+  --ok:#10b981;--ok-text:#3f3f46;--ok-bg:#fff;--ok-bd:#d1fae5;--warn:#f59e0b;--warn-text:#3f3f46;--warn-bg:#fff;--warn-bd:#fde68a;--err:#ef4444;--err-text:#3f3f46;--err-bg:#fff;--err-bd:#fecaca;--info-text:#3f3f46;--info-bg:#fff;--info-bd:#c7d2fe;
+  --tag-border-w:1px;--tag-dot:inline-block;--chip-bg:#f4f4f5;--tab-on:#09090b;--tab-on-chip:#f4f4f5;
+  --pager-border:#e4e4e7;--pager-bg:#fff;--pager-on-bg:#18181b;--pager-on-border:#18181b;--pager-on-text:#fff;
+  --mask:rgba(9,9,11,.4);--modal-shadow:0 16px 40px rgba(0,0,0,.12),0 0 0 1px #e4e4e7;--toast-bg:#18181b;--toast-text:#fafafa;
+}

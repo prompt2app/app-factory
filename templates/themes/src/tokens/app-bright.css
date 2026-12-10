@@ -1,0 +1,39 @@
+/* 明亮活泼 bright：鲜艳主色渐变主卡、每个入口卡片各有浅色渐变、彩色图标、大圆角、悬浮胶囊底栏。适合生活、学习、儿童、健康、记账等大众 App。
+   主色可按应用换（例如学习用蓝、美食用珊瑚橙、健康用绿）：改 --brand-1/--brand-2/--brand-shadow 三个变量即可。 */
+:root{
+  --brand-1:#5b8cff;--brand-2:#3d6bf5;--brand-shadow:rgba(61,107,245,.32);
+  --font:"PingFang SC","HarmonyOS Sans SC",-apple-system,"Microsoft YaHei",sans-serif;--side:16px;
+  --bg:#f5f7fb;--text:#1f2329;--title:#1f2329;--muted:#8a919f;--label:#1f2329;--placeholder:#b3b9c4;--link:var(--brand-2);--ok:#12b76a;--err:#f04438;--warn:#f79009;
+  --ok-bg:#dcfae6;--err-bg:#fee4e2;--warn-bg:#fef0c7;--chip-soft:#eef3ff;--track:#e9edf5;
+  --h1:24px;--h1-w:700;--h1-ls:0;--h2:18px;--h2-w:700;--avatar-bg:linear-gradient(135deg,#ffb35c,#ff7d45);--avatar-text:#fff;--back-bg:#fff;--back-shadow:0 4px 12px rgba(31,35,41,.08);
+  --r-hero:24px;--hero-bg:linear-gradient(135deg,var(--brand-1) 0%,var(--brand-2) 100%);--hero-text:#fff;--hero-sub:rgba(255,255,255,.85);--hero-value:#fff;--hero-w:700;--hero-shadow:0 14px 30px var(--brand-shadow);
+  --chip-bg:rgba(255,255,255,.22);--chip-text:#fff;--ring:#fff;--ring-track:rgba(255,255,255,.25);--ring-hole:var(--brand-2);--ring-text:#fff;
+  --grid-gap:10px;--entry-pad:14px 6px 12px;--entry-align:center;--entry-text-align:center;--r-entry:20px;--entry-bg:#fff;--entry-shadow:0 6px 16px rgba(31,35,41,.05);--r-icon:14px;
+  --c1:#ff7a45;--c1-bg:linear-gradient(135deg,#ffe3d3,#ffd0b8);--c2:#3d6bf5;--c2-bg:linear-gradient(135deg,#dfe8ff,#c9d8ff);--c3:#d946a8;--c3-bg:linear-gradient(135deg,#ffe0f2,#ffc9e8);--c4:#7c5cff;--c4-bg:linear-gradient(135deg,#ebe4ff,#dcd1ff);--c5:#12b76a;--c5-bg:linear-gradient(135deg,#d8f8e7,#c1f2d8);
+  --e1-bg:linear-gradient(180deg,#fff4ee,#fff);--e2-bg:linear-gradient(180deg,#eef3ff,#fff);--e3-bg:linear-gradient(180deg,#fff0f8,#fff);--e4-bg:linear-gradient(180deg,#f4f0ff,#fff);--e5-bg:linear-gradient(180deg,#ecfbf3,#fff);
+  --list-pad:0;--r-list:0;--list-bg:transparent;--list-shadow:none;--item-gap:10px;--item-pad:12px 14px;--r-item:18px;--item-bg:#fff;--item-shadow:0 4px 14px rgba(31,35,41,.05);--item-icon:42px;--r-item-icon:14px;--item-title-w:600;--value-w:600;--sep-left:0;--sep-h:0;--sep:transparent;
+  --r-card:20px;--card:#fff;--card-shadow:0 6px 16px rgba(31,35,41,.05);--card-border:0;
+  --r-btn:16px;--btn-bg:#fff;--btn-text:var(--brand-2);--btn-border:0;--primary-fill:linear-gradient(135deg,var(--brand-1),var(--brand-2));--on-primary:#fff;--primary-shadow:0 8px 18px var(--brand-shadow);
+  --r-input:14px;--input-bg:#fff;--input-border:1px solid #e6e9f0;
+  --seg-pad:0;--r-seg:0;--seg-bg:transparent;--r-seg-item:16px;--seg-item-bg:#fff;--seg-item-shadow:0 4px 12px rgba(31,35,41,.05);--seg-on-bg:linear-gradient(135deg,#9b8cff,#7c5cff);--seg-on-text:#fff;--seg-on-shadow:0 8px 18px rgba(124,92,255,.3);
+  --tab-inset:16px;--tab-bottom:22px;--tab-h:66px;--tab-pad-b:0px;--r-tab:33px;--tab-bg:#fff;--tab-shadow:0 10px 30px rgba(31,35,41,.12);--tab-border:0;--tab-text:#8a919f;--tab-on:#fff;
+  --fab-bottom:100px;--fab-bg:var(--brand-2);--fab-text:#fff;--fab-shadow:0 8px 18px var(--brand-shadow);
+  --rail-w:220px;--rail-bg:#fff;--rail-border:1px solid #eef0f4;--rail-on-bg:linear-gradient(135deg,var(--brand-1),var(--brand-2));--rail-on-text:#fff;
+  --toast-bg:rgba(31,35,41,.9);--toast-text:#fff;
+}
+.t-hero::before,.t-hero::after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.12)}
+.t-hero::before{width:160px;height:160px;right:-40px;top:-60px}
+.t-hero::after{width:90px;height:90px;left:-30px;bottom:-40px}
+@media (max-width:899px){.t-tab.on{width:56px;height:56px;min-width:0;border-radius:50%;background:linear-gradient(135deg,var(--brand-1),var(--brand-2));box-shadow:0 6px 14px var(--brand-shadow)}}
+.t-tab.add{color:var(--brand-2)}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0f1218;--text:#eef0f5;--title:#fff;--muted:#8b93a4;--label:#eef0f5;--placeholder:#5d6575;--chip-soft:rgba(91,140,255,.16);--track:#262b36;
+    --ok-bg:rgba(18,183,106,.16);--err-bg:rgba(240,68,56,.16);--warn-bg:rgba(247,144,9,.16);--back-bg:#1a1e27;--back-shadow:none;
+    --entry-bg:#1a1e27;--entry-shadow:none;--item-bg:#1a1e27;--item-shadow:none;--card:#1a1e27;--card-shadow:none;--btn-bg:#1a1e27;
+    --e1-bg:linear-gradient(180deg,#2a1f1a,#1a1e27);--e2-bg:linear-gradient(180deg,#1c2236,#1a1e27);--e3-bg:linear-gradient(180deg,#2a1a26,#1a1e27);--e4-bg:linear-gradient(180deg,#221d33,#1a1e27);--e5-bg:linear-gradient(180deg,#17271f,#1a1e27);
+    --c1-bg:rgba(255,122,69,.18);--c2-bg:rgba(91,140,255,.2);--c3-bg:rgba(217,70,168,.18);--c4-bg:rgba(124,92,255,.2);--c5-bg:rgba(18,183,106,.18);
+    --input-bg:#1a1e27;--input-border:1px solid #2a303c;--seg-item-bg:#1a1e27;--seg-item-shadow:none;
+    --tab-bg:#1a1e27;--tab-shadow:0 10px 30px rgba(0,0,0,.5);--rail-bg:#141821;--rail-border:1px solid #232834;
+  }
+}
