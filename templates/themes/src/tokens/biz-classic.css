@@ -30,3 +30,8 @@
 .t-topbar{position:sticky;top:0;z-index:20;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 .t-layout{background:radial-gradient(900px 360px at 85% -8%,rgba(22,119,255,.10),transparent 60%),#f3f5f9}
 .t-page-head .t-title{background:linear-gradient(90deg,#1d2129,#1d4ed8);-webkit-background-clip:text;background-clip:text;color:transparent}
+/* 顶部菜单用浅色：白色半透明 + 蓝色选中条（侧栏还是深色） */
+.t-topnav{--side-text:#4e5969;--side-brand:#1d2129;background:rgba(255,255,255,.88);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:0;box-shadow:0 1px 0 #eef0f4,0 4px 16px rgba(29,33,41,.05)}
+.t-topnav-item.on{color:#1677ff}
+.t-topnav-item.on .t-ic{color:#1677ff}
+.t-topnav-item.on::after{box-shadow:0 2px 8px rgba(22,119,255,.45)}

@@ -3,7 +3,7 @@
 每个主题是一份写好的样式文件：颜色、字号、圆角、阴影和常用组件（按钮、输入框、卡片、表格、标签、侧边菜单、
 底部导航……）都在里面。项目引入一个主题文件，页面用它的 `t-` 组件类来拼，同一个主题每次生成都长一个样子。
 
-示例页面（照着拼）：`demo/biz.html`（业务系统）、`demo/biz-login.html`（业务系统登录页）、`demo/app.html`（App）。在浏览器打开时加 `?t=<主题>` 可以换主题看。
+示例页面（照着拼）：`demo/biz.html`（业务系统，左侧菜单）、`demo/biz-dash.html`（业务系统首页仪表盘，顶部菜单）、`demo/biz-login.html`（业务系统登录页）、`demo/app.html`（App）。在浏览器打开时加 `?t=<主题>` 可以换主题看。
 
 ## 有哪些主题
 
@@ -60,6 +60,10 @@
 - 状态：`t-tag.ok/.warn/.err/.info/.off`，`t-text-ok/-warn/-err`
 - 分页：`t-pager` > `t-pages` > `t-page.on`
 - 其他：`t-empty`（`t-empty-title`）、`t-mask` > `t-modal`（`t-modal-head/-body/-foot`）、`t-toast`、`t-progress` > `t-progress-bar`、`t-muted`
+- 顶部菜单布局（模块 7 个以内）：`t-layout.top` > `t-topnav`（`t-brand`，`t-topnav-menu` > `t-topnav-item.on`，`t-top-right`）+ `t-content`
+- 仪表盘：统计卡里加 `t-stat-spark`（小趋势线）；`t-dash`（三列网格，`.span-2` `.span-3`）> `t-card` > `t-card-body` > `t-chart`；
+  `t-segs` > `t-seg.on`（今日 / 近 7 天）；`t-mini-stats`（图表下面一行小数字）；`t-rank` > `t-rank-item` > `t-rank-no` `t-rank-name`
+  `t-rank-val` `t-rank-bar > i`（排行条，纯样式，小程序也能用）
 - 登录页：`t-login` > `t-login-brand`（`t-login-logo`，`t-login-hero` 里 `h2` + `p`，`t-login-points` > `t-login-point`）+
   `t-login-panel` > `t-login-card`（`t-login-title` `t-login-sub`，表单，`t-login-foot`）
 - 窄屏（≤900px）侧栏自动收起（`.t-side.open` 弹出），统计卡两列，表单一列。
@@ -81,6 +85,13 @@
 - 电脑窗口（≥900px）里底部导航自动变成左侧导航栏，内容加宽，不用另写。
 
 图标：SVG（加 `t-ic`）、AI 生成的小图，或者 emoji（放在 `t-entry-icon` / `t-item-icon` / `t-tab-icon` 里会自动放大）。
+
+## 图表 theme-charts.js
+
+业务系统的仪表盘图表用 `theme-charts.js` 画（不依赖任何图表库，颜色自动取当前主题变量）：复制到项目里主题文件旁边，
+Tauri 里 `import "./theme-charts.js"`，uni-app 在页面里 `import "@/styles/theme-charts.js"`（只在 H5 用，`// #ifdef H5`）。
+然后 `tCharts.line / bar / donut / gauge / spark(容器, 数据)`，用法写在文件开头。容器是一个定了高度的 `<div class="t-chart">`，
+数据变了再调用一次。
 
 ## 修改主题
 

@@ -62,6 +62,14 @@ together; build yours the same way.
   part. Your own CSS is for page layout and special widgets only, and takes every color, radius and shadow
   from the kit's variables (`var(--card)`, `var(--r-card)` …): no hard-coded colors. Change the brand color
   only through the variables the README names (e.g. coral for a food app on `app-bright`).
+- **A business system's navigation and home page.** Up to about 7 top-level modules: a top menu
+  (`t-layout.top` > `t-topnav`, as in `demo/biz-dash.html`); more modules: the side menu (`demo/biz.html`). The first
+  page after login is a **dashboard** like `demo/biz-dash.html`: stat cards with a sparkline (`t-stat-spark`), then a
+  `t-dash` grid of 3–5 charts that fit the business (trend line, completion gauge, status donut, bar by
+  category, `t-rank` top list), then a card with the latest records. Draw charts with the kit's
+  `../templates/themes/theme-charts.js` (copy it next to `theme.css`, no chart library, no CDN; call it after the
+  data loads and again when it changes); compute every number from the app's own data, never hard-code them.
+  Charts need DOM: in uni-app guard them with `// #ifdef H5` and use `t-rank` / `t-progress` elsewhere.
 - A business system's login page uses the kit's `t-login` layout (`demo/biz-login.html`): brand side with the
   system's name, a one-line pitch and 2–3 selling points, the form on the other side, the demo accounts under it.
 - Invoke the **`frontend-design` skill** for what the kit leaves open: copy, icons, illustrations, page
@@ -248,7 +256,9 @@ Deliver the front end, the backend and the database together:
   search / paging, forms, dashboards) and still usable on a phone. It has a login page and shows what the signed-in
   user's role allows. All data goes through one API module (`uniapp/src/api/`) with a configurable server address.
   The website preview has no server: with no address configured the app runs in **演示模式** on built-in sample data
-  kept on the device (a small banner says so), so every page can still be tried.
+  kept on the device (a small banner says so), so every page can still be tried. Make that sample data rich enough
+  for the dashboard to look alive: realistic names, dozens of records per main table spread over the last 2–4
+  weeks with every status present, so trends, distributions and top lists all have shape (also in `db/seed.sql`).
 - **Backend (default when the user names none): Node.js 20 + TypeScript + Express + mysql2** in `server/`:
   `src/` (routes per module, services, a db layer with parameterised queries only), JWT login with bcrypt-hashed
   passwords, roles and permissions checked on every route, input validation, CRUD + search/paging for every
