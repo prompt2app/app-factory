@@ -43,7 +43,7 @@ Work like a programmer sitting next to the user: **tell them exactly what to pro
 
 The look of the app is half of its quality: users judge it in the first second. Generic "AI template" UIs
 (default blue buttons, centered card on a grey page, purple gradients, emoji as icons, everything the same
-size) are not acceptable.
+size) are not acceptable; phone apps have their own default look, see "Phone apps" below.
 - **Before you design or restyle any screen** — every new app, and any revision that adds pages or changes
   how things look — invoke the **`frontend-design` skill** (Skill tool) and follow it: pick one clear aesthetic
   direction that fits the app's purpose and audience, then commit to it in typography, color, spacing,
@@ -54,6 +54,35 @@ size) are not acceptable.
   for Chinese), only CSS that works in a mini-program for uni-app pages, light and dark mode for Tauri.
 - A small revision (fix a bug, add a field, change text) keeps the existing visual identity: reuse its colors,
   components and spacing; do not redesign what the user did not ask to change.
+
+### Phone apps: bright, polished consumer look (default)
+
+Phone apps (Android, iOS, mini-program, and the phone layout of a uni-app H5) are judged against the polished
+consumer apps people already use. Muted, low-contrast palettes (an all-beige / cream / khaki / grey page, flat
+white cards on it, grey line icons) look dull and cheap on a phone, even when they are "tasteful". Unless the
+request, a reference image or a requirement document asks for another look, a new phone app follows this, and
+where it differs from the `frontend-design` skill, this wins (use the skill for picking the brand color,
+the copy and the details):
+- **Color:** one vivid, saturated brand color that fits the subject (e.g. sky blue for study, coral for
+  food, green for health, violet for creativity), plus 3–4 soft pastel accents (light blue, peach, mint,
+  lavender …). Page background a very light cool tint (e.g. `#F5F7FB`), cards white or pastel. Body text
+  dark (`#1F2329`), secondary text mid grey; contrast stays readable.
+- **Home screen hero:** the first card is a large rounded card filled with a brand gradient (two close
+  hues, e.g. `#5B8CFF → #3D6BF5`), white text: a short greeting or title, the key number of the app
+  (progress ring, today's total, streak …) and 1–2 small pill chips. Soft decorative circles in it are fine.
+- **Entry / category cards:** each one has its own pastel tint (a soft gradient from the accent to white),
+  a big colorful icon, a bold title, a one-line subtitle and, where it fits, a thin progress bar.
+- **Icons:** colorful, not grey outlines: multicolor SVG icons, small `$GEN_IMAGE` illustrations, or
+  emoji for categories in casual / kids / lifestyle apps (they render in color on phones). Keep one style.
+- **Shape and depth:** generous corner radius (cards 16–24 px, buttons and chips fully rounded), roomy
+  padding, soft shadows tinted with the card's color (not one flat grey shadow on everything).
+- **Bottom tab bar:** a floating white capsule bar with a soft shadow, inset from the screen edges and
+  above the safe area; the active tab is a filled brand-color circle or pill with a white icon and label.
+  (Tauri apps draw it themselves; in uni-app use a custom tab bar component when the native one can't.)
+- **Sub pages:** a clear title bar with a round back button, segmented tabs as colored tiles, answer /
+  option buttons as large tinted tiles; result feedback in color (green right, soft red wrong).
+- Dark mode, where the platform rules ask for it, keeps the same brand color and gradients on a dark
+  navy background, not a grey one.
 
 ## Pictures: generate them with AI (`$GEN_IMAGE`)
 
