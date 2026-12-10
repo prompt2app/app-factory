@@ -65,8 +65,10 @@ together; build yours the same way.
   layout and the one memorable detail. Where the skill disagrees with the kit's look, the kit wins.
 - Reference images (`ref-*`) and requirement documents that show a look win over the kit: match them
   (still use the kit's components where they fit, restyled through its variables).
-- Icons: colorful and of one style — multicolor SVG, small `$GEN_IMAGE` illustrations, or emoji for
-  categories in casual / kids / lifestyle apps (they render in color on phones). No grey outline icons alone.
+- Icons: of one style. Apps: colorful — multicolor SVG, small `$GEN_IMAGE` illustrations, or emoji for
+  categories in casual / kids / lifestyle apps (they render in color on phones); no grey outline icons alone.
+  Business systems: inline line SVG icons (one stroke width, `currentColor`) in the side menu, buttons and
+  stat cards, as in `demo/biz.html`; no emoji there.
 - The platform rules still apply (Part A / Part B): no web fonts or assets from a CDN (the kits use system
   font stacks), only CSS that works in a mini-program for uni-app pages, light and dark mode for Tauri (the
   light `app-*` kits switch by themselves; `biz-dark` and `app-premium` are dark only, which is fine).
