@@ -3,7 +3,7 @@
 每个主题是一份写好的样式文件：颜色、字号、圆角、阴影和常用组件（按钮、输入框、卡片、表格、标签、侧边菜单、
 底部导航……）都在里面。项目引入一个主题文件，页面用它的 `t-` 组件类来拼，同一个主题每次生成都长一个样子。
 
-示例页面（照着拼）：`demo/biz.html`（业务系统）、`demo/app.html`（App）。在浏览器打开时加 `?t=<主题>` 可以换主题看。
+示例页面（照着拼）：`demo/biz.html`（业务系统）、`demo/biz-login.html`（业务系统登录页）、`demo/app.html`（App）。在浏览器打开时加 `?t=<主题>` 可以换主题看。
 
 ## 有哪些主题
 
@@ -13,10 +13,10 @@
 
 | 文件 | 中文 | English | 日本語 | 适合 |
 |---|---|---|---|---|
-| `biz-classic` | 经典后台 | Classic admin | クラシック管理画面 | ERP、进销存、财务、政企；Ant Design 风，深色侧栏、蓝色主色、信息密度高 |
+| `biz-classic` | 经典后台 | Classic admin | クラシック管理画面 | 想要浅色的 ERP、进销存、财务、政企；Ant Design Pro 风，深海蓝渐变侧栏、蓝色主色 |
 | `biz-modern` | 简洁现代 | Clean modern | シンプルモダン | SaaS、互联网团队、项目管理、CRM；黑白灰配靛蓝、细边框、大号数字 |
 | `biz-fresh` | 清新企业 | Fresh business | さわやかビジネス | OA、人事、行政、门店、教育；白色侧栏、亮蓝、圆角卡片 |
-| `biz-dark` | 暗色科技 | Dark tech | ダークテック | 监控、运维、数据分析、物联网、安防；深海蓝底、青色强调 |
+| `biz-dark` | 暗色科技 | Dark tech | ダークテック | **业务系统默认主题**（没指定时用它）；深海蓝底、青色强调、发光数字，炫酷大气 |
 
 ### App（`app-*`）
 
@@ -60,6 +60,8 @@
 - 状态：`t-tag.ok/.warn/.err/.info/.off`，`t-text-ok/-warn/-err`
 - 分页：`t-pager` > `t-pages` > `t-page.on`
 - 其他：`t-empty`（`t-empty-title`）、`t-mask` > `t-modal`（`t-modal-head/-body/-foot`）、`t-toast`、`t-progress` > `t-progress-bar`、`t-muted`
+- 登录页：`t-login` > `t-login-brand`（`t-login-logo`，`t-login-hero` 里 `h2` + `p`，`t-login-points` > `t-login-point`）+
+  `t-login-panel` > `t-login-card`（`t-login-title` `t-login-sub`，表单，`t-login-foot`）
 - 窄屏（≤900px）侧栏自动收起（`.t-side.open` 弹出），统计卡两列，表单一列。
 
 ### App

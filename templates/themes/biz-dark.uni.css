@@ -18,6 +18,7 @@ page{
   --tag-border-w:1px;--tag-dot:inline-block;--chip-bg:rgba(148,163,184,.1);--tab-on:#22d3ee;--tab-on-chip:rgba(34,211,238,.14);
   --pager-border:rgba(148,163,184,.16);--pager-bg:transparent;--pager-on-bg:#22d3ee;--pager-on-border:#22d3ee;--pager-on-text:#04121f;
   --mask:rgba(2,6,16,.7);--modal-shadow:0 20px 50px rgba(0,0,0,.6),0 0 0 1px rgba(148,163,184,.14);--toast-bg:#0e1526;--toast-text:#e6edf7;
+  --login-bg:radial-gradient(600px 400px at 80% 20%,rgba(34,211,238,.25),transparent 60%),linear-gradient(135deg,#070b17,#0e1a36);
 }
 /* ===== 业务系统组件（所有 biz-* 主题共用；颜色、圆角、阴影、字号都来自主题变量） ===== */
 .t-root{font-family:var(--font);font-size:var(--fs);line-height:1.57;color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased}
@@ -88,6 +89,7 @@ textarea.t-input,.t-input.area{height:auto;min-height:88px;padding:8px 11px;line
 .t-stat.hero{background:var(--stat-hero-bg);box-shadow:var(--stat-hero-shadow);border:var(--stat-hero-border)}
 .t-stat.hero .t-stat-label,.t-stat.hero .t-stat-value,.t-stat.hero .t-stat-unit,.t-stat.hero .t-stat-delta{color:var(--stat-hero-text)}
 .t-stat.hero .t-stat-icon{background:var(--stat-hero-icon-bg);color:var(--stat-hero-text)}
+.t-stat.hero::before{content:"";position:absolute;right:-50px;bottom:-70px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.16),transparent 70%);pointer-events:none}
 
 /* 筛选、页签、表格 */
 .t-filters{display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px;padding:20px 20px 4px}
@@ -133,6 +135,28 @@ textarea.t-input,.t-input.area{height:auto;min-height:88px;padding:8px 11px;line
 .t-progress{height:8px;border-radius:4px;background:var(--chip-bg);overflow:hidden}
 .t-progress-bar{height:100%;border-radius:4px;background:var(--primary-fill)}
 
+/* 登录页：左边品牌区（主题渐变 + 光斑 + 卖点），右边登录卡片 */
+.t-login{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(420px,1fr);background:var(--bg);color:var(--text);font-family:var(--font);font-size:var(--fs)}
+.t-login-brand{position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;padding:48px 56px;background:var(--login-bg,var(--primary-fill));color:#fff}
+.t-login-brand::before,.t-login-brand::after{content:"";position:absolute;border-radius:50%;pointer-events:none}
+.t-login-brand::before{width:520px;height:520px;right:-160px;top:-160px;background:radial-gradient(circle,rgba(255,255,255,.18),transparent 65%)}
+.t-login-brand::after{width:380px;height:380px;left:-120px;bottom:-140px;background:radial-gradient(circle,rgba(120,180,255,.28),transparent 70%)}
+.t-login-logo{position:relative;z-index:1;display:flex;align-items:center;gap:12px;font-size:18px;font-weight:700}
+.t-login-logo .t-logo{width:38px;height:38px;font-size:18px;background:rgba(255,255,255,.18);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
+.t-login-hero{position:relative;z-index:1;max-width:460px}
+.t-login-hero h2{margin:0 0 12px;font-size:34px;line-height:1.25;font-weight:700;letter-spacing:.5px}
+.t-login-hero p{margin:0;font-size:15px;line-height:1.7;opacity:.82}
+.t-login-points{position:relative;z-index:1;display:flex;flex-wrap:wrap;gap:10px}
+.t-login-point{padding:8px 14px;border-radius:99px;background:rgba(255,255,255,.12);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18);font-size:13px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.t-login-panel{display:flex;align-items:center;justify-content:center;padding:40px 24px}
+.t-login-card{width:380px;max-width:100%}
+.t-login-title{margin:0 0 6px;font-size:26px;font-weight:700;color:var(--text)}
+.t-login-sub{margin:0 0 28px;color:var(--muted)}
+.t-login-card .t-field{margin-bottom:18px}
+.t-login-card .t-input{height:44px}
+.t-login-card .t-btn.primary{width:100%;height:44px;font-size:15px}
+.t-login-foot{margin-top:20px;font-size:12.5px;color:var(--muted)}
+
 /* 窄屏：侧栏收起，统计卡两列，表单一列 */
 @media (max-width:900px){
   .t-side{display:none}
@@ -141,6 +165,9 @@ textarea.t-input,.t-input.area{height:auto;min-height:88px;padding:8px 11px;line
   .t-form-grid{grid-template-columns:1fr}
   .t-content{padding:16px}
   .t-search{display:none}
+  .t-login{grid-template-columns:1fr}
+  .t-login-brand{min-height:220px;padding:28px 24px}
+  .t-login-hero h2{font-size:24px}
 }
 
 /* ===== 主题自己的细节 ===== */

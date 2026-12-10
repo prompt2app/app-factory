@@ -17,6 +17,7 @@
   --tag-border-w:1px;--tag-dot:inline-block;--chip-bg:rgba(148,163,184,.1);--tab-on:#22d3ee;--tab-on-chip:rgba(34,211,238,.14);
   --pager-border:rgba(148,163,184,.16);--pager-bg:transparent;--pager-on-bg:#22d3ee;--pager-on-border:#22d3ee;--pager-on-text:#04121f;
   --mask:rgba(2,6,16,.7);--modal-shadow:0 20px 50px rgba(0,0,0,.6),0 0 0 1px rgba(148,163,184,.14);--toast-bg:#0e1526;--toast-text:#e6edf7;
+  --login-bg:radial-gradient(600px 400px at 80% 20%,rgba(34,211,238,.25),transparent 60%),linear-gradient(135deg,#070b17,#0e1a36);
 }
 .t-layout{background:radial-gradient(1200px 500px at 70% -10%,rgba(59,130,246,.14),transparent 60%),#070b17}
 .t-stat::after{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,transparent,rgba(34,211,238,.5),transparent)}

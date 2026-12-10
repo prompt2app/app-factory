@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>业务系统登录页示例</title>
+<link rel="stylesheet" id="theme" href="../biz-classic.css">
+<script>var t=new URLSearchParams(location.search).get("t");if(t)document.getElementById("theme").href="../biz-"+t+".css";</script>
+<style>body{margin:0}</style>
+</head>
+<body class="t-root">
+<div class="t-login">
+  <section class="t-login-brand">
+    <div class="t-login-logo"><span class="t-logo">进</span>云仓进销存</div>
+    <div class="t-login-hero">
+      <h2>商品、采购、销售、库存<br>一个系统管起来</h2>
+      <p>实时库存、自动补货预警、出入库全程留痕，老板和仓库都看得明明白白。</p>
+    </div>
+    <div class="t-login-points"><span class="t-login-point">库存实时同步</span><span class="t-login-point">低库存自动预警</span><span class="t-login-point">多角色权限</span></div>
+  </section>
+  <section class="t-login-panel">
+    <form class="t-login-card" onsubmit="return false">
+      <h1 class="t-login-title">欢迎回来</h1>
+      <p class="t-login-sub">登录云仓进销存管理后台</p>
+      <label class="t-field"><span class="t-label">账号</span><input class="t-input" placeholder="请输入账号"></label>
+      <label class="t-field"><span class="t-label">密码</span><input class="t-input" type="password" placeholder="请输入密码"></label>
+      <button class="t-btn primary">登录</button>
+      <p class="t-login-foot">演示账号：管理员 admin / admin123，仓库员 keeper / keeper123</p>
+    </form>
+  </section>
+</div>
+</body>
+</html>

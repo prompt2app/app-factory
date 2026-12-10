@@ -1,20 +1,32 @@
-/* 经典后台 classic：Ant Design 风。深色侧栏、蓝色主色、白底卡片、8px 圆角，稳重、信息密度高。适合 ERP、进销存、财务、政企。 */
+/* 经典后台 classic：新版 Ant Design Pro 风。深海蓝渐变侧栏、柔和的选中胶囊、浅灰蓝底、白色卡片带细腻阴影，稳重又不沉闷。
+   适合 ERP、进销存、财务、政企。 */
 :root{
   --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--fs:14px;
-  --primary:#1677ff;--primary-fill:#1677ff;--on-primary:#fff;--primary-shadow:0 2px 0 rgba(5,145,255,.1);--focus-ring:rgba(5,145,255,.12);
-  --bg:#f5f5f5;--card:#fff;--text:rgba(0,0,0,.88);--muted:rgba(0,0,0,.45);--label:rgba(0,0,0,.88);--placeholder:rgba(0,0,0,.25);
-  --line:#f0f0f0;--line-soft:#f0f0f0;--th-bg:#fafafa;--th-text:rgba(0,0,0,.88);--row-hover:#fafafa;--link:#1677ff;
-  --side-w:220px;--side-bg:#001529;--side-text:rgba(255,255,255,.65);--side-border:0;--side-shadow:none;--side-brand:#fff;--side-group:rgba(255,255,255,.35);--side-hover:rgba(255,255,255,.06);--side-on-bg:#1677ff;--side-on-text:#fff;--side-on-w:400;--side-on-shadow:none;
-  --logo-bg:#1677ff;--logo-text:#fff;--top-h:56px;--top-bg:#fff;--top-border:0;--top-shadow:0 1px 4px rgba(0,21,41,.08);
-  --input-bg:#fff;--input-border:#d9d9d9;--field-bg:#fff;--field-border:#d9d9d9;--avatar-bg:#1677ff;--avatar-text:#fff;
-  --pad:24px;--gap:16px;--h1:20px;--h1-w:600;--h1-ls:0;--btn-h:32px;--btn-bg:#fff;--btn-border:#d9d9d9;--ghost-bg:#fff;--ghost-border:#d9d9d9;
-  --r-sm:6px;--r-menu:6px;--r-input:6px;--r-btn:6px;--r-card:8px;--r-icon:8px;--r-tag:4px;--r-modal:8px;
-  --card-border:0;--card-shadow:0 1px 2px rgba(0,0,0,.03),0 1px 6px -1px rgba(0,0,0,.02),0 2px 4px rgba(0,0,0,.02);
-  --stat-fs:30px;--stat-w:600;--stat-ls:0;--stat-color:rgba(0,0,0,.88);--stat-icon-border:0;
-  --c1:#1677ff;--c1-bg:#e6f4ff;--c2:#52c41a;--c2-bg:#f6ffed;--c3:#722ed1;--c3-bg:#f9f0ff;--c4:#fa8c16;--c4-bg:#fff7e6;
-  --stat-hero-bg:#1677ff;--stat-hero-shadow:0 6px 16px rgba(22,119,255,.25);--stat-hero-border:0;--stat-hero-text:#fff;--stat-hero-icon-bg:rgba(255,255,255,.2);
-  --ok:#52c41a;--ok-text:#389e0d;--ok-bg:#f6ffed;--ok-bd:#b7eb8f;--warn:#fa8c16;--warn-text:#d46b08;--warn-bg:#fff7e6;--warn-bd:#ffd591;--err:#ff4d4f;--err-text:#cf1322;--err-bg:#fff2f0;--err-bd:#ffccc7;--info-text:#0958d9;--info-bg:#e6f4ff;--info-bd:#91caff;
-  --tag-border-w:1px;--tag-dot:none;--chip-bg:#f5f5f5;--tab-on:#1677ff;--tab-on-chip:#e6f4ff;
-  --pager-border:#d9d9d9;--pager-bg:#fff;--pager-on-bg:#fff;--pager-on-border:#1677ff;--pager-on-text:#1677ff;
-  --mask:rgba(0,0,0,.45);--modal-shadow:0 6px 16px rgba(0,0,0,.08),0 3px 6px -4px rgba(0,0,0,.12),0 9px 28px 8px rgba(0,0,0,.05);--toast-bg:#fff;--toast-text:rgba(0,0,0,.88);
+  --primary:#1677ff;--primary-fill:linear-gradient(180deg,#3b8bff,#1677ff);--on-primary:#fff;--primary-shadow:0 2px 6px rgba(22,119,255,.28);--focus-ring:rgba(22,119,255,.14);
+  --bg:#f3f5f9;--card:#fff;--text:#1d2129;--muted:#86909c;--label:#4e5969;--placeholder:#c0c4cc;
+  --line:#eef0f4;--line-soft:#f2f3f5;--th-bg:#f7f8fa;--th-text:#4e5969;--row-hover:#f5f9ff;--link:#1677ff;
+  --side-w:224px;--side-bg:linear-gradient(180deg,#0f1f3d 0%,#0a1730 100%);--side-text:rgba(255,255,255,.68);--side-border:0;--side-shadow:2px 0 12px rgba(10,23,48,.18);--side-brand:#fff;--side-group:rgba(255,255,255,.36);--side-hover:rgba(255,255,255,.07);--side-on-bg:linear-gradient(90deg,#1677ff,#3b8bff);--side-on-text:#fff;--side-on-w:500;--side-on-shadow:0 4px 12px rgba(22,119,255,.35);
+  --logo-bg:linear-gradient(135deg,#4096ff,#1677ff);--logo-text:#fff;--top-h:60px;--top-bg:rgba(255,255,255,.82);--top-border:0;--top-shadow:0 1px 0 #eef0f4,0 2px 8px rgba(29,33,41,.03);
+  --input-bg:#f7f8fa;--input-border:#e5e6eb;--field-bg:#fff;--field-border:#dcdfe6;--avatar-bg:linear-gradient(135deg,#4096ff,#1677ff);--avatar-text:#fff;
+  --pad:24px;--gap:16px;--h1:22px;--h1-w:600;--h1-ls:0;--btn-h:34px;--btn-bg:#fff;--btn-border:#dcdfe6;--ghost-bg:#fff;--ghost-border:#dcdfe6;
+  --r-sm:6px;--r-menu:8px;--r-input:6px;--r-btn:6px;--r-card:10px;--r-icon:10px;--r-tag:4px;--r-modal:10px;
+  --card-border:0;--card-shadow:0 1px 2px rgba(29,33,41,.04),0 4px 16px rgba(29,33,41,.04);
+  --stat-fs:30px;--stat-w:600;--stat-ls:-.3px;--stat-color:#1d2129;--stat-icon-border:0;
+  --c1:#1677ff;--c1-bg:#e8f3ff;--c2:#00b42a;--c2-bg:#e8ffea;--c3:#722ed1;--c3-bg:#f5e8ff;--c4:#ff7d00;--c4-bg:#fff3e8;
+  --stat-hero-bg:linear-gradient(135deg,#3b8bff 0%,#1677ff 60%,#0f5fe0 100%);--stat-hero-shadow:0 10px 24px rgba(22,119,255,.28);--stat-hero-border:0;--stat-hero-text:#fff;--stat-hero-icon-bg:rgba(255,255,255,.18);
+  --ok:#00b42a;--ok-text:#00a028;--ok-bg:#e8ffea;--ok-bd:#aff0b5;--warn:#ff7d00;--warn-text:#d25f00;--warn-bg:#fff7e8;--warn-bd:#ffcf8b;--err:#f53f3f;--err-text:#cb2634;--err-bg:#ffece8;--err-bd:#fdcdc5;--info-text:#1677ff;--info-bg:#e8f3ff;--info-bd:#bedaff;
+  --tag-border-w:1px;--tag-dot:none;--chip-bg:#f2f3f5;--tab-on:#1677ff;--tab-on-chip:#e8f3ff;
+  --pager-border:#e5e6eb;--pager-bg:#fff;--pager-on-bg:#1677ff;--pager-on-border:#1677ff;--pager-on-text:#fff;
+  --mask:rgba(29,33,41,.45);--modal-shadow:0 12px 40px rgba(29,33,41,.16);--toast-bg:#fff;--toast-text:#1d2129;
+  --login-bg:linear-gradient(135deg,#0f1f3d 0%,#123a7a 55%,#1677ff 100%);
 }
+.t-side{position:relative}
+.t-side::after{content:"";position:absolute;left:-60px;bottom:-60px;width:220px;height:220px;border-radius:50%;background:radial-gradient(circle,rgba(22,119,255,.22),transparent 70%);pointer-events:none}
+.t-menu-item.on .t-ic{color:#fff}
+.t-stat{border-top:3px solid transparent}
+.t-stat.c1:not(.hero){border-top-color:#1677ff}.t-stat.c2{border-top-color:#00b42a}.t-stat.c3{border-top-color:#722ed1}.t-stat.c4{border-top-color:#ff7d00}
+.t-stat-icon{border-radius:50%}
+.t-th{font-weight:600}
+.t-topbar{position:sticky;top:0;z-index:20;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.t-layout{background:radial-gradient(900px 360px at 85% -8%,rgba(22,119,255,.10),transparent 60%),#f3f5f9}
+.t-page-head .t-title{background:linear-gradient(90deg,#1d2129,#1d4ed8);-webkit-background-clip:text;background-clip:text;color:transparent}

@@ -17,4 +17,5 @@
   --tag-border-w:1px;--tag-dot:inline-block;--chip-bg:#f4f4f5;--tab-on:#09090b;--tab-on-chip:#f4f4f5;
   --pager-border:#e4e4e7;--pager-bg:#fff;--pager-on-bg:#18181b;--pager-on-border:#18181b;--pager-on-text:#fff;
   --mask:rgba(9,9,11,.4);--modal-shadow:0 16px 40px rgba(0,0,0,.12),0 0 0 1px #e4e4e7;--toast-bg:#18181b;--toast-text:#fafafa;
+  --login-bg:linear-gradient(135deg,#18181b 0%,#27272a 55%,#4f46e5 130%);
 }

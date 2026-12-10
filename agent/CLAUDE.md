@@ -48,10 +48,11 @@ bar …) as `t-` classes, so the same theme looks the same every time and does n
 colors are guessed. `../templates/themes/demo/biz.html` and `demo/app.html` show how the pages are put
 together; build yours the same way.
 - **Which theme.** `REQUEST.md` may end with a line `界面主题：<name>` (also `UI theme: <name>` or
-  `UIテーマ：<name>`): use that kit (names in the kit README, in all three languages). Without that line, pick
-  the kit that fits the request: a business system (业务系统) one of the four `biz-*` kits, any other app one
-  of the four `app-*` kits (the README says what each suits; `app-bright` when unsure). Write the choice in
-  one line in `README.md` ("界面主题：…").
+  `UIテーマ：<name>`): use that kit (names in the kit README, in all three languages). Without that line (and
+  no look asked for in words or reference images): a business system (业务系统) uses **`biz-dark`** (暗色科技 —
+  the default, it should look impressive and high-end at first sight); any other app picks the `app-*` kit that
+  fits it (the README says what each suits; `app-bright` when unsure). Write the choice in one line in
+  `README.md` ("界面主题：…").
 - **Where it applies.** Every screen of a Tauri app (desktop and Android: the kit turns the bottom tab bar
   into a side rail on wide windows), every uni-app page (use the `.uni.css` file), and the uni-app front end
   (or online demo) of a business system. A JeecgBoot system keeps JeecgBoot's own Ant Design Vue look; the
@@ -61,6 +62,8 @@ together; build yours the same way.
   part. Your own CSS is for page layout and special widgets only, and takes every color, radius and shadow
   from the kit's variables (`var(--card)`, `var(--r-card)` …): no hard-coded colors. Change the brand color
   only through the variables the README names (e.g. coral for a food app on `app-bright`).
+- A business system's login page uses the kit's `t-login` layout (`demo/biz-login.html`): brand side with the
+  system's name, a one-line pitch and 2–3 selling points, the form on the other side, the demo accounts under it.
 - Invoke the **`frontend-design` skill** for what the kit leaves open: copy, icons, illustrations, page
   layout and the one memorable detail. Where the skill disagrees with the kit's look, the kit wins.
 - Reference images (`ref-*`) and requirement documents that show a look win over the kit: match them
