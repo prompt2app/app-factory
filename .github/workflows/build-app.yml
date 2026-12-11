@@ -2009,7 +2009,7 @@ jobs:
         with: { name: source }
       - name: Unpack source
         shell: bash
-        run: tar -xf source.zip && mv "$SLUG" app && scripts/clean-build-dirs.sh app
+        run: powershell -NoProfile -Command "Expand-Archive -Path source.zip -DestinationPath . -Force" && mv "$SLUG" app && scripts/clean-build-dirs.sh app
       - uses: pnpm/action-setup@v4
         with: { version: 10 }
       - uses: actions/setup-node@v4
