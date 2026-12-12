@@ -52,7 +52,7 @@ on:
       platforms:   { description: "comma list of: windows,macos,android,h5,weixin", required: true, type: string, default: "windows,macos,android" }
       image_count: { description: "number of private uploads (reference images + requirement documents) to fetch from the Worker (0-5; 0-12 for app_kind video)", required: false, type: string, default: "0" }
       callback_url: { description: "Worker callback URL for this job", required: true, type: string }
-      model:       { description: "optional: claude-sonnet-5-5 (default), claude-opus-5-5, gpt-6.2-sol, gpt-6.2-astra, deepseek-flash or deepseek-v4-pro", required: false, type: string, default: "" }
+      model:       { description: "optional: claude-sonnet-5-5 (default), claude-opus-5-5, gpt-6.2-sol, gpt-6.2-astra, gpt-6.3-astra, deepseek-flash or deepseek-v4-pro", required: false, type: string, default: "" }
       mode:        { description: "empty = generate with AI; rebuild = recompile the source already in release job-<id>; revise = change the app of parent_id", required: false, type: string, default: "" }
       parent_id:   { description: "revise: job id (uuid) whose release holds the source to start from", required: false, type: string, default: "" }
       version:     { description: "revise: version to give the app (e.g. 1.1.0)", required: false, type: string, default: "" }
@@ -246,7 +246,7 @@ jobs:
           # Allow-list: anything else is ignored so a bad input cannot pick an arbitrary model.
           # "model" may be a comma list (src/engine.js in the Worker): the first is used, the rest are tried in turn
           # when the AI service fails (scripts/claude-run.sh).
-          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
+          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.3-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
           IFS=',' read -r -a list <<< "$MODEL_INPUT"
           m="${list[0]:-}"; fb=""
           if [ -z "$m" ]; then m="$DEFAULT_MODEL"
@@ -567,7 +567,7 @@ jobs:
         run: |
           # "model" may be a comma list (src/engine.js in the Worker): the first is used, the rest are tried in turn
           # when the AI service fails (scripts/claude-run.sh).
-          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
+          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.3-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
           IFS=',' read -r -a list <<< "$MODEL_INPUT"
           m="${list[0]:-}"; fb=""
           if [ -z "$m" ]; then m="$DEFAULT_MODEL"
@@ -873,7 +873,7 @@ jobs:
         run: |
           # "model" may be a comma list (src/engine.js in the Worker): the first is used, the rest are tried in turn
           # when the AI service fails (scripts/claude-run.sh).
-          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
+          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.3-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
           IFS=',' read -r -a list <<< "$MODEL_INPUT"
           m="${list[0]:-}"; fb=""
           if [ -z "$m" ]; then m="$DEFAULT_MODEL"
@@ -1154,7 +1154,7 @@ jobs:
         run: |
           # "model" may be a comma list (src/engine.js in the Worker): the first is used, the rest are tried in turn
           # when the AI service fails (scripts/claude-run.sh).
-          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
+          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.3-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
           IFS=',' read -r -a list <<< "$MODEL_INPUT"
           m="${list[0]:-}"; fb=""
           if [ -z "$m" ]; then m="$DEFAULT_MODEL"
@@ -1466,7 +1466,7 @@ jobs:
         run: |
           # "model" may be a comma list (src/engine.js in the Worker): the first is used, the rest are tried in turn
           # when the AI service fails (scripts/claude-run.sh).
-          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
+          allowed() { case "$1" in claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.3-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) return 0 ;; *) return 1 ;; esac; }
           IFS=',' read -r -a list <<< "$MODEL_INPUT"
           m="${list[0]:-}"; fb=""
           if [ -z "$m" ]; then m="$DEFAULT_MODEL"

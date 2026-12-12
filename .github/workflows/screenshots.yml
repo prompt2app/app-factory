@@ -107,7 +107,7 @@ jobs:
         run: |
           # Allow-list, as in build-app.yml.
           case "$MODEL_INPUT" in
-            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) CLAUDE_MODEL="$MODEL_INPUT" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.3-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) CLAUDE_MODEL="$MODEL_INPUT" ;;
           esac
           source scripts/ai-env.sh  # Claude or GPT (gpt-* models), by $CLAUDE_MODEL
           npm install -g @anthropic-ai/claude-code >/dev/null

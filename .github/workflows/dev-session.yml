@@ -162,7 +162,7 @@ jobs:
         run: |
           # Allow-list, as in build-app.yml.
           case "$DEFAULT_MODEL" in
-            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) m="$DEFAULT_MODEL" ;;
+            claude-sonnet-5-5|claude-opus-5-5|gpt-6.2-sol|gpt-6.2-astra|gpt-6.3-astra|gpt-6.1-sol|deepseek-flash|deepseek-v4-pro) m="$DEFAULT_MODEL" ;;
             *) echo "::warning::model '$DEFAULT_MODEL' is not allowed, using claude-sonnet-5-5"; m=claude-sonnet-5-5 ;;
           esac
           echo "model=$m" >> "$GITHUB_OUTPUT"
