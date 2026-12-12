@@ -110,7 +110,6 @@ jobs:
           GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           MODEL_INPUT: ${{ inputs.model }}
-          REQUEST_B64: ${{ inputs.request_b64 }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
         run: |
           # Allow-list, as in build-app.yml.
@@ -126,13 +125,13 @@ jobs:
           curl -sf -o /dev/null http://127.0.0.1:4173/ || { echo "site does not load"; cat "$RUNNER_TEMP/serve.log"; exit 1; }
           cp agent/SCREENSHOTS.md ws/CLAUDE.md
           mkdir -p ws/shots
-          # The request is the user's private text: written to a file for the AI, never echoed.
+          # The request is the user's private text: read from the event file (a step env value would be printed in the
+          # public log's env header), written to a file for the AI, never echoed.
           task="take the screenshots of this app (VIEWPORT=$VIEWPORT)."; turns=60
           if [ "$REVIEW" = "1" ]; then
-            printf '%s' "$REQUEST_B64" | base64 -d > ws/REQUEST.md 2>/dev/null || : > ws/REQUEST.md
+            jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH" | base64 -d > ws/REQUEST.md 2>/dev/null || : > ws/REQUEST.md
             task="take the screenshots of this app and review it (VIEWPORT=$VIEWPORT, REVIEW=1)."; turns=80
           fi
-          unset REQUEST_B64
           cd ws
           "$CLAUDE_BIN" -p "Read CLAUDE.md and do what it says: $task" \
             --model "$CLAUDE_MODEL" --dangerously-skip-permissions --max-turns "$turns" \
