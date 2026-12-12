@@ -143,10 +143,12 @@ jobs:
           python3 - <<'EOF'
           import json, os, pathlib, shutil
           src = pathlib.Path("ws/shots"); out = pathlib.Path("out-shots"); out.mkdir()
+          # No usable shots.json (an AI that gave up on a blank app): no screenshots, the review may still go back.
           try:
               plan = json.loads((src / "shots.json").read_text("utf-8"))
           except Exception as e:
-              raise SystemExit(f"no usable shots.json: {e}")
+              print(f"no usable shots.json: {e}")
+              plan = []
           kept = []
           for item in plan if isinstance(plan, list) else []:
               f = src / str(item.get("file", ""))
