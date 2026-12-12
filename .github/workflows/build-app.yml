@@ -122,7 +122,6 @@ jobs:
 
       - name: Prepare workspace
         env:
-          REQUEST_B64: ${{ inputs.request_b64 }}
           PLATFORMS: ${{ inputs.platforms }}
           WEB: ${{ steps.plan.outputs.web }}
           MODE: ${{ inputs.mode }}
@@ -130,6 +129,8 @@ jobs:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The request comes from the event file, not a step env value: those are printed in the public log.
+          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
           mkdir -p work
           if [ "$MODE" = "revise" ]; then
             # Start from the parent's published source: <slug>/... unpacked into work/.
@@ -512,12 +513,13 @@ jobs:
 
       - name: Prepare workspace
         env:
-          REQUEST_B64: ${{ inputs.request_b64 }}
           MODE: ${{ inputs.mode }}
           PARENT_ID: ${{ inputs.parent_id }}
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The request comes from the event file, not a step env value: those are printed in the public log.
+          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
           mkdir -p work
           if [ "$MODE" = "revise" ]; then
             printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
@@ -790,12 +792,13 @@ jobs:
 
       - name: Prepare workspace
         env:
-          REQUEST_B64: ${{ inputs.request_b64 }}
           MODE: ${{ inputs.mode }}
           PARENT_ID: ${{ inputs.parent_id }}
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The request comes from the event file, not a step env value: those are printed in the public log.
+          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
           mkdir -p work
           if [ "$MODE" = "revise" ]; then
             printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
@@ -849,9 +852,10 @@ jobs:
       - name: Read the web pages the user gave
         continue-on-error: true
         env:
-          REQUEST_B64: ${{ inputs.request_b64 }}
           MODE: ${{ inputs.mode }}
         run: |
+          # The request comes from the event file, not a step env value: those are printed in the public log.
+          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
           printf '%s' "$REQUEST_B64" | base64 -d > "$RUNNER_TEMP/now.txt"
           urls=$(python3 scripts/web-capture.py --urls "$RUNNER_TEMP/now.txt" work/REQUEST.md "$MODE")
           [ -n "$urls" ] || { echo "no web addresses in the request"; exit 0; }
@@ -1104,12 +1108,13 @@ jobs:
 
       - name: Prepare workspace
         env:
-          REQUEST_B64: ${{ inputs.request_b64 }}
           MODE: ${{ inputs.mode }}
           PARENT_ID: ${{ inputs.parent_id }}
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # The request comes from the event file, not a step env value: those are printed in the public log.
+          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
           mkdir -p work
           if [ "$MODE" = "revise" ]; then
             printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
@@ -1379,7 +1384,6 @@ jobs:
       - name: Prepare workspace
         id: prep
         env:
-          REQUEST_B64: ${{ inputs.request_b64 }}
           MODE: ${{ inputs.mode }}
           PARENT_ID: ${{ inputs.parent_id }}
           VERSION: ${{ inputs.version }}
@@ -1388,6 +1392,8 @@ jobs:
           # revise, fetch-pack.py, fetch-images.sh).
           CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
         run: |
+          # The request comes from the event file, not a step env value: those are printed in the public log.
+          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
           mkdir -p work
           # The private rules: outside the workspace, never printed; the AI reads them through $VIDEO_PACK.
           python3 scripts/fetch-pack.py "$RUNNER_TEMP/vpack" video || { touch "$RUNNER_TEMP/pack-failed"; exit 1; }
@@ -1968,9 +1974,10 @@ jobs:
       - name: Apply 打包设置
         id: cfg
         env:
-          REQUEST_B64: ${{ inputs.request_b64 }}
           SLUG: ${{ steps.src.outputs.slug }}
         run: |
+          # The request comes from the event file, not a step env value: those are printed in the public log.
+          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
           req=$(printf '%s' "$REQUEST_B64" | base64 -d 2>/dev/null | head -c 4000 || true)
           case "$req" in "#p2a-pack-config "*) ;; *) echo "no pack settings"; exit 0 ;; esac
           printf '%s' "${req#\#p2a-pack-config }" > "$RUNNER_TEMP/pack-config.json"
