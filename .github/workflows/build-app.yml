@@ -130,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The request comes from the event file, not a step env value: those are printed in the public log.
-          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
+          REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH"); export REQUEST_B64
           mkdir -p work
           if [ "$MODE" = "revise" ]; then
             # Start from the parent's published source: <slug>/... unpacked into work/.
@@ -519,7 +519,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The request comes from the event file, not a step env value: those are printed in the public log.
-          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
+          REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH"); export REQUEST_B64
           mkdir -p work
           if [ "$MODE" = "revise" ]; then
             printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
@@ -798,7 +798,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The request comes from the event file, not a step env value: those are printed in the public log.
-          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
+          REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH"); export REQUEST_B64
           mkdir -p work
           if [ "$MODE" = "revise" ]; then
             printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
@@ -855,7 +855,7 @@ jobs:
           MODE: ${{ inputs.mode }}
         run: |
           # The request comes from the event file, not a step env value: those are printed in the public log.
-          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
+          REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH"); export REQUEST_B64
           printf '%s' "$REQUEST_B64" | base64 -d > "$RUNNER_TEMP/now.txt"
           urls=$(python3 scripts/web-capture.py --urls "$RUNNER_TEMP/now.txt" work/REQUEST.md "$MODE")
           [ -n "$urls" ] || { echo "no web addresses in the request"; exit 0; }
@@ -1114,7 +1114,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The request comes from the event file, not a step env value: those are printed in the public log.
-          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
+          REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH"); export REQUEST_B64
           mkdir -p work
           if [ "$MODE" = "revise" ]; then
             printf '%s' "$PARENT_ID" | grep -Eq '^[0-9a-f-]{36}$' || { echo "::error::bad parent_id"; exit 1; }
@@ -1393,7 +1393,7 @@ jobs:
           CALLBACK_SECRET: ${{ secrets.CALLBACK_SECRET }}
         run: |
           # The request comes from the event file, not a step env value: those are printed in the public log.
-          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
+          REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH"); export REQUEST_B64
           mkdir -p work
           # The private rules: outside the workspace, never printed; the AI reads them through $VIDEO_PACK.
           python3 scripts/fetch-pack.py "$RUNNER_TEMP/vpack" video || { touch "$RUNNER_TEMP/pack-failed"; exit 1; }
@@ -1977,7 +1977,7 @@ jobs:
           SLUG: ${{ steps.src.outputs.slug }}
         run: |
           # The request comes from the event file, not a step env value: those are printed in the public log.
-          export REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH")
+          REQUEST_B64=$(jq -r '.inputs.request_b64 // ""' "$GITHUB_EVENT_PATH"); export REQUEST_B64
           req=$(printf '%s' "$REQUEST_B64" | base64 -d 2>/dev/null | head -c 4000 || true)
           case "$req" in "#p2a-pack-config "*) ;; *) echo "no pack settings"; exit 0 ;; esac
           printf '%s' "${req#\#p2a-pack-config }" > "$RUNNER_TEMP/pack-config.json"
