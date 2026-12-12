@@ -9,6 +9,9 @@
 #            callback secret.
 #   publish  uploads them to release job-<id> as <slug>-<version>-shot-NN.png and calls the Worker back with
 #            {"screenshots": [{name, kind: "screenshot", size, caption}]}; the Worker replaces the job's screenshots.
+#   review   (input review=1, 生成应用打分 in prompt2app-site src/appscore.js) the same AI session also reviews the app
+#            against the user's request (input request_b64, written to ws/REQUEST.md and never printed): shots/review.json
+#            goes back with the screenshots as {"screenshots": [...], "review": {...}}, or alone when nothing could be shown.
 # Never touches the job's status: a failed run just leaves the app without (new) screenshots.
 name: screenshots
 run-name: "shots ${{ inputs.job_id }}"
@@ -22,6 +25,8 @@ on:
       source_asset: { description: "release asset: <slug>-<v>-source.zip", required: true, type: string }
       viewport:     { description: "phone (390x844) or desktop (1280x800)", required: false, type: string, default: "phone" }
       model:        { description: "optional model (claude-*, gpt-* or deepseek-*, see scripts/ai-env.sh); empty = repo variable CLAUDE_MODEL", required: false, type: string, default: "" }
+      review:       { description: "1 = also review the app against the request (shots/review.json)", required: false, type: string, default: "" }
+      request_b64:  { description: "the user's request, base64 of UTF-8 text (only with review=1; never printed)", required: false, type: string, default: "" }
 
 permissions:
   contents: read
@@ -35,6 +40,7 @@ env:
   SITE_ASSET: ${{ inputs.site_asset }}
   SOURCE_ASSET: ${{ inputs.source_asset }}
   VIEWPORT: ${{ inputs.viewport }}
+  REVIEW: ${{ inputs.review }}
 
 jobs:
   shoot:
@@ -51,6 +57,7 @@ jobs:
           [[ "$SOURCE_ASSET" =~ ^[A-Za-z0-9._-]{1,160}-source\.zip$ ]] || { echo "bad source asset"; exit 1; }
           [ -z "$SITE_ASSET" ] || [[ "$SITE_ASSET" =~ ^[A-Za-z0-9._-]{1,160}-(h5|web-preview)\.zip$ ]] || { echo "bad site asset"; exit 1; }
           [[ "$VIEWPORT" =~ ^(phone|desktop)$ ]] || { echo "bad viewport"; exit 1; }
+          [[ "$REVIEW" =~ ^(1)?$ ]] || { echo "bad review flag"; exit 1; }
 
       - name: Download the app
         run: |
@@ -103,6 +110,7 @@ jobs:
           GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
           MODEL_INPUT: ${{ inputs.model }}
+          REQUEST_B64: ${{ inputs.request_b64 }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
         run: |
           # Allow-list, as in build-app.yml.
@@ -118,15 +126,22 @@ jobs:
           curl -sf -o /dev/null http://127.0.0.1:4173/ || { echo "site does not load"; cat "$RUNNER_TEMP/serve.log"; exit 1; }
           cp agent/SCREENSHOTS.md ws/CLAUDE.md
           mkdir -p ws/shots
+          # The request is the user's private text: written to a file for the AI, never echoed.
+          task="take the screenshots of this app (VIEWPORT=$VIEWPORT)."; turns=60
+          if [ "$REVIEW" = "1" ]; then
+            printf '%s' "$REQUEST_B64" | base64 -d > ws/REQUEST.md 2>/dev/null || : > ws/REQUEST.md
+            task="take the screenshots of this app and review it (VIEWPORT=$VIEWPORT, REVIEW=1)."; turns=80
+          fi
+          unset REQUEST_B64
           cd ws
-          "$CLAUDE_BIN" -p "Read CLAUDE.md and do what it says: take the screenshots of this app (VIEWPORT=$VIEWPORT)." \
-            --model "$CLAUDE_MODEL" --dangerously-skip-permissions --max-turns 60 \
+          "$CLAUDE_BIN" -p "Read CLAUDE.md and do what it says: $task" \
+            --model "$CLAUDE_MODEL" --dangerously-skip-permissions --max-turns "$turns" \
             --output-format stream-json --verbose > "$RUNNER_TEMP/agent.raw.log" 2>&1 || echo "::warning::claude exited with an error"
 
       - name: Check the screenshots
         run: |
           python3 - <<'EOF'
-          import json, pathlib, shutil
+          import json, os, pathlib, shutil
           src = pathlib.Path("ws/shots"); out = pathlib.Path("out-shots"); out.mkdir()
           try:
               plan = json.loads((src / "shots.json").read_text("utf-8"))
@@ -144,10 +159,25 @@ jobs:
               if n == 6: break
           (out / "shots.json").write_text(json.dumps(kept, ensure_ascii=False), "utf-8")
           print(json.dumps(kept, ensure_ascii=False, indent=1))
-          if not kept: raise SystemExit("no screenshots")
+          # The review (REVIEW=1): a JSON object under 20 KB, with the number of screenshots kept. Never printed (it
+          # quotes the user's request); the Worker cleans every field again.
+          review = None
+          rf = src / "review.json"
+          if os.environ.get("REVIEW") == "1" and rf.is_file() and rf.stat().st_size < 20_000:
+              try:
+                  review = json.loads(rf.read_text("utf-8"))
+              except Exception:
+                  review = None
+              if not isinstance(review, dict): review = None
+          if review is not None:
+              review["shots"] = len(kept)
+              (out / "review.json").write_text(json.dumps(review, ensure_ascii=False), "utf-8")
+              print("review: yes")
+          if not kept and review is None: raise SystemExit("no screenshots")
           EOF
+      # Kept one day: the review (in it with REVIEW=1) quotes what the user asked for.
       - uses: actions/upload-artifact@v4
-        with: { name: shots, path: out-shots/* }
+        with: { name: shots, path: out-shots/*, retention-days: 1 }
 
   publish:
     needs: [shoot]
@@ -177,8 +207,12 @@ jobs:
               name = f"{os.environ["SHOT_PREFIX"]}-{item['file']}"
               shutil.copy2(d / item["file"], out / name)
               files.append({"name": name, "kind": "screenshot", "platform": "", "size": (out / name).stat().st_size, "caption": item["caption"]})
-          print(json.dumps({"screenshots": files}, ensure_ascii=False))
+          body = {"screenshots": files}
+          if (d / "review.json").is_file():
+              body["review"] = json.loads((d / "review.json").read_text("utf-8"))
+          print(json.dumps(body, ensure_ascii=False))
           EOF
           )
-          gh release upload "job-$JOB_ID" upload/* --clobber --repo "$GITHUB_REPOSITORY"
+          # Nothing could be shown: only the review goes back (the Worker keeps the earlier screenshots).
+          if compgen -G "upload/*" > /dev/null; then gh release upload "job-$JOB_ID" upload/* --clobber --repo "$GITHUB_REPOSITORY"; fi
           scripts/callback.sh "$body"
