@@ -1,0 +1,40 @@
+name: GPT model probe
+on:
+  push:
+    branches: [test/gpt-63-astra-probe]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify factory Messages route
+        env:
+          GPT_BASE_URL: ${{ secrets.GPT_BASE_URL }}
+          GPT_AUTH_TOKEN: ${{ secrets.GPT_AUTH_TOKEN }}
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          const { GPT_BASE_URL: base, GPT_AUTH_TOKEN: token } = process.env;
+          if (!base || !token) throw new Error('Missing factory gateway configuration');
+          const url = new URL(`${base.replace(/\/$/, '')}/v1/messages`);
+          if (url.protocol !== 'https:') throw new Error('Expected HTTPS gateway');
+          const model = 'gpt-6.3-astra';
+          const start = Date.now();
+          let response;
+          try {
+            response = await fetch(url, {
+              method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000),
+              headers: { authorization: `Bearer ${token}`, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+              body: JSON.stringify({ model, max_tokens: 32, messages: [{ role: 'user', content: 'Reply with just OK.' }] }),
+            });
+          } catch {
+            console.log('Gateway request failed before receiving an HTTP response');
+            process.exit(1);
+          }
+          const result = await response.json().catch(() => null);
+          const reply = Array.isArray(result?.content) && result.content.filter(x => x.type === 'text').map(x => x.text).join('').trim() === 'OK';
+          const matches = result?.model === model;
+          console.log(`HTTP ${response.status}; ${((Date.now() - start) / 1000).toFixed(1)}s; model_matches=${matches}; reply_ok=${reply}`);
+          if (!response.ok || !matches || !reply) process.exitCode = 1;
+          JS
